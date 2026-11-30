@@ -1,8 +1,8 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
-    [string]$PluginVersion = "1.3.0",
-    [string]$InstallerVersionLabel = "V1.3",
+    [string]$PluginVersion = "1.6.0",
+    [string]$InstallerVersionLabel = "V1.6",
     [string]$CacheRoot = (Join-Path $env:LOCALAPPDATA "XYDSignTool\ObjectARX"),
     [string]$ObjectArx2018Root,
     [string]$ObjectArx2020Root,
@@ -21,6 +21,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $LegacyProject = Join-Path $RepoRoot "XYDSignTool.csproj"
 $Net8Project = Join-Path $RepoRoot "XYDSignTool.Net8.csproj"
+$NativeProject = Join-Path $RepoRoot "Native\XYDImageEmbed.vcxproj"
 $ArtifactsRoot = Join-Path $RepoRoot "artifacts\cad-package"
 $BundleRoot = Join-Path $RepoRoot "Installer\Build\XYDSignTool.bundle"
 $InstallerScript = Join-Path $RepoRoot "Packaging\XYD_Toolkit_Setup.iss"
@@ -41,7 +42,7 @@ function Remove-DirectorySafe {
     param([string]$Path)
 
     $full = Resolve-FullPath $Path
-    $repo = Resolve-FullPath $RepoRoot
+    $repo = (Resolve-FullPath $RepoRoot).TrimEnd('\') + '\'
     if (-not $full.StartsWith($repo, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing to remove a directory outside the repository: $full"
     }
@@ -65,14 +66,14 @@ function Get-MSBuildPath {
 
     $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path -LiteralPath $vswhere) {
-        $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+        $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
         if ($found) { return $found }
     }
 
     $cmd = Get-Command msbuild.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
 
-    throw "MSBuild.exe was not found. Install Visual Studio Build Tools or pass a machine with MSBuild."
+    throw "MSBuild.exe was not found. Install Visual Studio 2022 Build Tools with the Desktop development with C++ workload."
 }
 
 function Get-IsccPath {
@@ -412,19 +413,23 @@ function Copy-DirectoryContents {
     param(
         [string]$Source,
         [string]$Destination,
-        [string]$Filter = "*"
+        [string]$Filter = "*",
+        [string[]]$ExcludeNames = @()
     )
 
     if (-not (Test-Path -LiteralPath $Source)) { return }
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
     Get-ChildItem -LiteralPath $Source -Filter $Filter -Force | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $Destination -Recurse -Force
+        if ($_.Name -notin $ExcludeNames) {
+            Copy-Item -LiteralPath $_.FullName -Destination $Destination -Recurse -Force
+        }
     }
 }
 
 function Copy-PluginPayload {
     param(
         [string]$BuildOutputDir,
+        [string]$NativeImageDll,
         [string]$DestinationDir
     )
 
@@ -435,6 +440,7 @@ function Copy-PluginPayload {
         throw "Build output does not contain XYDSignTool.dll: $BuildOutputDir"
     }
     Copy-Item -LiteralPath $dll -Destination $DestinationDir -Force
+    Copy-Item -LiteralPath $NativeImageDll -Destination $DestinationDir -Force
 
     $pdb = Join-Path $BuildOutputDir "XYDSignTool.pdb"
     if (Test-Path -LiteralPath $pdb) {
@@ -447,8 +453,9 @@ function Copy-PluginPayload {
     }
     Copy-DirectoryContents $blocksSource (Join-Path $DestinationDir "Blocks") "*.dwg"
 
-    Copy-DirectoryContents (Join-Path $RepoRoot "Lisp") (Join-Path $DestinationDir "Lisp")
-    Copy-DirectoryContents (Join-Path $RepoRoot "Installer\Contents\Lisp") (Join-Path $DestinationDir "Lisp")
+    $retiredLisp = @("XYD_BATCHOLE.lsp", "BatchOLE_V3.1批量导入图片.lsp")
+    Copy-DirectoryContents (Join-Path $RepoRoot "Lisp") (Join-Path $DestinationDir "Lisp") -ExcludeNames $retiredLisp
+    Copy-DirectoryContents (Join-Path $RepoRoot "Installer\Contents\Lisp") (Join-Path $DestinationDir "Lisp") -ExcludeNames $retiredLisp
 
     Copy-DirectoryContents (Join-Path $RepoRoot "PMPFiles") (Join-Path $DestinationDir "PMPFiles")
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "PMPFiles\XYD_PaperSizes.pmp"))) { throw "Missing XYD paper template" }
@@ -548,6 +555,29 @@ function Build-Net8Segment {
     return $outDir
 }
 
+function Build-NativeImageLibrary {
+    param([string]$MSBuildPath)
+
+    $outDir = Join-Path $ArtifactsRoot "Native"
+    $objDir = Join-Path $outDir "obj"
+    $args = @(
+        $NativeProject,
+        "/t:Build",
+        "/p:Configuration=$Configuration",
+        "/p:Platform=x64",
+        "/p:OutDir=$outDir\",
+        "/p:IntDir=$objDir\",
+        "/v:minimal",
+        "/nologo"
+    )
+    Invoke-Process -FilePath $MSBuildPath -Arguments $args
+    $dll = Join-Path $outDir "XYDImageEmbed.dll"
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+        throw "Build output does not contain XYDImageEmbed.dll: $outDir"
+    }
+    return $dll
+}
+
 Write-Step "Resolving build tools"
 $msbuild = Get-MSBuildPath
 $iscc = $null
@@ -634,6 +664,9 @@ Remove-DirectorySafe $BundleRoot
 New-Item -ItemType Directory -Force -Path $ArtifactsRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $BundleRoot | Out-Null
 
+Write-Step "Building native image library"
+$nativeImageDll = Build-NativeImageLibrary -MSBuildPath $msbuild
+
 $builtSegments = @()
 foreach ($segment in $segments) {
     Write-Step "Building $($segment.Id)"
@@ -644,7 +677,7 @@ foreach ($segment in $segments) {
     }
 
     $destination = Join-Path $BundleRoot ("Contents\" + $segment.Id)
-    Copy-PluginPayload -BuildOutputDir $buildOutput -DestinationDir $destination
+    Copy-PluginPayload -BuildOutputDir $buildOutput -NativeImageDll $nativeImageDll -DestinationDir $destination
     $builtSegments += $segment
 }
 

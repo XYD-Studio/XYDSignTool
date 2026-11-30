@@ -2,9 +2,9 @@
 
 XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
 
-当前版本：**V1.3 / 1.3.0.0**。[V1.3 使用教程](Docs/V1.3使用教程.md) 包含映射模板、跨文件回写、电子签首次配置和线段容差操作。
+当前版本 **V1.6 / 1.6.0.0**。[V1.6 发布说明](Docs/V1.6发布说明.md) · [常用功能教程](Docs/V1.3使用教程.md)
 
-[下载 V1.3 安装包](https://github.com/XYD-Studio/XYDSignTool/releases/download/V1.3/XYD_Toolkit_V1.3_AutoCAD2018-2026_Setup.exe) · [发布说明](Docs/V1.3发布说明.md)。安装或覆盖更新前请关闭所有 AutoCAD 窗口。
+安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
 本项目由 **玄宇绘世设计工作室** 免费开源发布。
 
@@ -17,7 +17,7 @@ GitHub 仓库地址：<https://github.com/XYD-Studio/XYDSignTool>
 - 标识系统算量：识别图库中心标识图块，生成数量表、Excel、JSON 和概算清单，并可双向编辑标识的用电量、备注等全部业务属性。
 - 出图与目录：识别模型空间和布局空间图框，批量导出 PDF，管理并双向回写图框目录属性。
 - 统计与测量：图块计数、动态块长度统计、规格统计、线段总长、批量查字段、批量文本替换、查找相同、自动排号、批量旋转和批量缩放。
-- 图片工具：批量嵌入图片到 CAD 图纸中。
+- 图片工具：批量将图片嵌入 DWG，按需设置宽高、间距及排列行列数。
 - 帮助页面：内置插件说明、使用教程、定制开发联系方式和版权声明。
 
 ## 适用场景
@@ -31,23 +31,29 @@ GitHub 仓库地址：<https://github.com/XYD-Studio/XYDSignTool>
 
 ## 基本使用
 
-1. 在 AutoCAD 中加载 `XYDSignTool.dll`。
+1. 运行安装程序。手动加载时，将 `XYDImageEmbed.dll` 放在 `XYDSignTool.dll` 同目录，用 AutoCAD `NETLOAD` 加载 `XYDSignTool.dll`。
 2. 切换到 `XYD 工具集` Ribbon 选项卡。
 3. 按需求使用图库中心、标识系统算量、出图与目录、统计与测量、图片工具等功能。
 4. 如使用公司自有图框，先通过 `图框识别` 配置识别规则。
-5. 批量出图前，建议先检查图框中的图名、图号、比例、图幅属性是否完整。
+5. 批量出图前，检查图框的当前图幅，以及图名、图号和比例。
 
 Ribbon 使用小图标配短文字、每列最多三行的紧凑布局，减少面板折叠。鼠标停留在按钮上可查看完整功能名和命令；图库下拉列表也使用小图标。文字和图标按 AutoCAD 的显示缩放设置显示，窗口较窄时采用 CAD 的自适应布局。
 
 小按钮与菜单的矢量图标使用完整的 16×16 逻辑尺寸，大图使用 32×32，避免裁切并适应 DPI。`XYD_MSCALE` 批量缩放以各对象自身 WCS 包围盒中心（含真实 Z）为基点，输入 2 放大两倍、0.5 缩小一半，默认 1 不改动；支持预选、图块属性联动、逐对象回滚和整次撤销。
 
-批量出图只提供有效 CTB。对 STB 图纸自动在完整临时副本中转换后打印，使用预检中选定的 CTB；已打开图纸的未保存内容也参与打印，源 DWG 保持不变。支持 `XYD_BATCHPRINT_CANCEL` 取消队列，转换或样式验证失败时报告原因并跳过输出。
+批量出图使用预检选定的 CTB。已打开的 CTB 图纸直接从当前内存出图，包含未保存修改。已打开的 STB 图纸使用内存副本转换后出图，未打开的文件从磁盘只读加载并使用临时副本。支持 `XYD_BATCHPRINT_CANCEL` 取消队列，转换或样式验证失败时报告原因并跳过输出。
+
+标准标识清单和目录中心生成的 CAD 表格启用向右打断，重复上部标签，可用夹点调整分段位置和高度。
+
+批量嵌图命令 `XYD_BATCHOLE`（别名 `BatchOLE`）运行后，使用当前参数可直接点选起始位置，再选择图片来源。点选命令行上的「多选图片」或输入 `F`，可用 Ctrl 或 Shift 选择要嵌入的文件。点选「选文件夹」或输入 `D`，可嵌入所选文件夹内的全部图片。`H/W` 设置等比高度/宽度，`X/Y` 设置横向/纵向间距，`C/R` 设置列数/行数。导入后的图片随 DWG 保存。
 
 如果 CAD、天正和 XYD 的工具栏同时消失，先依次执行 `CLEANSCREENOFF`、`RIBBON` 恢复显示，再执行 `XYD_UI` 刷新 XYD。自动加载保留当前选项卡；只有手动执行 `XYD_UI` 才切换到 XYD。加载异常保存在 `%APPDATA%\XYDSignTool\Ribbon.log`，连续失败会停止自动重试，避免影响 CAD 界面。
 
 ## 标识算量说明
 
 标识系统算量通过识别图库中心插入的标识图块进行统计。插入标识图块后，可以修改属性，系统会自动识别。
+
+提取清单按标识区域、安装方式、编号依次排序。安装方式默认按吊挂、动静结合、嵌入、落地、贴附五组排序，只显示本次出现的写法。其他非空方式按首次出现的顺序列在后面，空值默认最后。在调序窗口可移动区域和通用安装方式，也可为选中的区域单独设置安装方式顺序。进入清单中心后，可拖动单行或连续多行，也可指定同一区域内的目标行前后。勾选「显示不计数标识」可编辑并回写这类标识。
 
 属性块中如果没有数量属性，则默认数量为 `1`。
 
@@ -95,8 +101,9 @@ ZF-XQ-01~03
 - AutoCAD 2018-2024：.NET Framework。
 - AutoCAD 2025-2026：.NET 8 Windows。
 - 目标平台：x64。
+- 原生嵌图组件：Visual Studio 2022 的 C++ 桌面开发工作负载（MSVC v143 和 Windows SDK）。
 
-生成四段 DLL 和单一安装包：
+生成四段托管 DLL、原生嵌图组件和统一安装包：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
@@ -105,7 +112,7 @@ powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V1.3_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V1.6_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发

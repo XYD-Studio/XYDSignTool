@@ -1,4 +1,22 @@
-# V1.3 本地回归与验证记录
+# 本地回归与验证记录
+
+## V1.4 批量嵌图
+
+AutoCAD 2024 桌面实测包含两张 `320 × 240` 小图、两张 `6000 × 4000` 大图（72 MB TIFF 和 12 MB JPEG）及混排坏图。模型空间和布局空间各获得 7 张逻辑图片，大图每组 96 个内嵌 OLE 分块。一次 CAD `U` 同时撤销整个测试批次中的单张和分块组。
+
+关闭 CAD 后，测试移走源图片，用一个无关的 1 像素图像替换剪贴板测试内容，再在未加载 XYD 的新进程中打开仅含 DWG 的副本。两份 PDF 逐图通过颜色和图案检查，数据库中无外部图像参照。桌面交互还验证了 Ribbon 入口、`BatchOLE`、点击宽度、输入行数快捷键、直接在图面指定插入点及取消文件夹选择。
+
+在具有 AutoCAD 2024、Python Pillow 和 `pdftoppm` 的 Windows 环境下，从仓库根目录执行回归。已安装 XYD 时可加 `-SuspendInstalledBundle`，测试脚本会恢复原自动加载设置。
+
+```powershell
+pwsh -STA -File ./Tests/Run-ImageEmbedDesktopTests.ps1 -PluginPath ./Installer/Build/XYDSignTool.bundle/Contents/AutoCAD2021-2024/XYDSignTool.dll -SuspendInstalledBundle
+```
+
+## 批量出图方向
+
+运行 `pwsh -NoProfile -File ./Tests/Run-PlotOrientationTests.ps1`，需要 AutoCAD 2024、Python Pillow 和 `pdftoppm`。测试在临时图纸内构造带非对称标记的图框，核对大地坐标下的倾斜模型图框能输出为正向 PDF，普通布局和原本斜放的布局图框按布局本身的方向输出。测试还检查当前视图、UCS、布局和视口恢复，并将 PDF 与相应的期望图形逐像素比对。
+
+## V1.3 本地回归与验证记录
 
 运行：
 
@@ -67,3 +85,24 @@ AutoCAD 2024 已做上述自动化运行验证。其他 AutoCAD 年份仅完成�
 测试代码为 `UpgradeTests.cs` 和 `UpgradeAdditionalTests.cs`，输出位于 `artifacts/upgrade-regression`。完整 CAD 由于已经自动加载已安装的 V1.3，采用同一份源码、不同程序集名的验证 DLL，避免宿主复用旧程序集；开发验证 DLL 和测试图纸不进入安装包。原始追加测试记录保留调试过程；`additional-final-results.txt` 按测试名称列出最后一次结果。
 
 完整 CAD 的追加验证命令仅允许在含 `LiveVerification_` 的专用测试路径下执行，会改写该临时图纸内容，禁止用于工作图纸。准备相同目录中的 `test-root.txt` 指向仓库、加载验证 DLL 和测试 DLL 后，运行 `XYD_UPGRADE_ADDITIONAL`；只检查引用副本可运行 `XYD_UPGRADE_REFERENCES`。所有年份的实机声明仍仅限 AutoCAD 2024，其余为编译验证。
+
+## V1.4 批量嵌图桌面回归
+
+在 AutoCAD 2024、Visual Studio MSBuild、Python（含 Pillow）及 Poppler 的 pdftoppm 可用时，从仓库根目录用 STA PowerShell 运行。先关闭 AutoCAD。
+
+```powershell
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Tests\Run-ImageEmbedDesktopTests.ps1 -PluginPath .\Installer\Build\XYDSignTool.bundle\Contents\AutoCAD2021-2024\XYDSignTool.dll -SuspendInstalledBundle
+```
+
+测试在临时 DWG 中分别导入小图（320 × 240）、大图（6000 × 4000，未压缩 TIFF 超过 70 MB）和混合比例图片，覆盖模型空间、图纸空间、坏图跳过、实际尺寸、边缘间距、行列模式和一次撤销。保存并退出 AutoCAD 后，脚本移走源文件并清空测试剪贴板，再启动不加载 XYD 的新进程检查 OLE 对象和外部参照，并将模型空间和图纸空间输出为 PDF。脚本检查渲染图中的七个图像色块，以区分实际显示和仅存在对象边框。
+
+如已安装旧版，`-SuspendInstalledBundle` 仅在运行期间暂时隐藏 XYD 包清单并暂停其已注册的启动入口，结束时恢复。输出位于 `artifacts/image-embed-regression`。如果当前 CAD 配置在启动时提示替换形文件，在测试窗口按回车继续。命令行选项的鼠标点击和文件夹对话框仍需桌面交互验证。
+
+## V1.6 图块、图框和出图回归
+
+构建安装包后在仓库根目录运行 `./Tests/Run-V16Tests.ps1`。脚本默认测试安装包里的 AutoCAD 2021–2024 DLL，也可用 `-PluginPath` 指定开发版本。输出位于 `artifacts/v16-tests` 下的本次运行目录。
+
+- 使用实际内置标识插入入口检查原生 EXPLODE、沿用同名定义后的保护和 `XYD_LOCK_SIGNS` 的一次撤销。检查改名后的静态及动态图块、双语拆行、不计数和 DWG 回写。
+- 核验全部 22 个入口对应的图幅状态和实际边界，确认新版动态块没有 `PAGESIZE` 属性和对应的文字夹点。移动其余文字夹点，切换幅面，再保存重开并核对属性值与位置。
+- 向临时 PC3 注入纸张模板，读取全部 21 种纸张的宽高与四边边距，并生成 A4、A1+0.5 和 A3+0.25 的样张 PDF。
+- 核对 PDF 图号前后缀的默认状态、组合方式和文件名冲突检查，以及目录图号显式回写。

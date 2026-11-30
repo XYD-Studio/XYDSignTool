@@ -40,7 +40,8 @@ namespace XYDSignTool
             string[] libraryFiles = Directory.GetFiles(blocksDir, "*.dwg");
             if (libraryFiles.Length == 0) return;
 
-            InsertBlockFromLibraryCore(blockName, libraryFiles, false, signState);
+            TitleFrameLibrary.TryGetInsertion(blockName, out var definition, out var paper);
+            InsertBlockFromLibraryCore(definition, libraryFiles, false, signState, paper);
         }
 
         public static void InsertBlockFromLibrary(string blockName, string sourceDwgPath, bool promptOnDuplicate)
@@ -58,14 +59,14 @@ namespace XYDSignTool
             InsertBlockFromLibraryCore(blockName, new[] { sourceDwgPath }, promptOnDuplicate);
         }
 
-        private static void InsertBlockFromLibraryCore(string blockName, string[] libraryFiles, bool promptOnDuplicate, string signState = null)
+        private static void InsertBlockFromLibraryCore(string blockName, string[] libraryFiles, bool promptOnDuplicate, string signState = null, string titlePaper = null)
         {
             var doc = Application.DocumentManager.MdiActiveDocument;
             if (doc == null || string.IsNullOrWhiteSpace(blockName)) return;
             var db = doc.Database;
             var ed = doc.Editor;
 
-            bool isTitleBlock = blockName.StartsWith("XYD-TITLEBLOCK_", StringComparison.OrdinalIgnoreCase);
+            bool isTitleBlock = titlePaper == null && blockName.StartsWith("XYD-TITLEBLOCK_", StringComparison.OrdinalIgnoreCase);
             LibraryBlockData libraryBlock = FindLibraryBlock(libraryFiles, blockName);
             if (promptOnDuplicate && (libraryBlock == null || !libraryBlock.Found))
             {
@@ -165,7 +166,7 @@ namespace XYDSignTool
                 if (blockId == ObjectId.Null) return;
 
                 // 3. 提示用户插入点
-                string displayName = signState == null ? blockName : signState + "标识";
+                string displayName = titlePaper ?? (signState == null ? blockName : signState + "标识");
                 PromptPointOptions ppo = new PromptPointOptions($"\n请指定 [{displayName}] 的插入点: ");
                 PromptPointResult ppr = ed.GetPoint(ppo);
 
@@ -191,7 +192,8 @@ namespace XYDSignTool
                                     using (AttributeReference attRef = new AttributeReference())
                                     {
                                         attRef.SetAttributeFromBlock(attDef, br.BlockTransform);
-                                        attRef.TextString = ResolveAttributeValue(blockName, attDef, attributeData);
+                                        if (!attDef.HasFields)
+                                            attRef.TextString = ResolveAttributeValue(blockName, attDef, attributeData);
                                         br.AttributeCollection.AppendAttribute(attRef);
                                         tr3.AddNewlyCreatedDBObject(attRef, true);
                                     }
@@ -200,7 +202,21 @@ namespace XYDSignTool
                         }
                         if (signState != null)
                         {
-                            try { SignBlockSchema.SetState(br, signState); }
+                            try
+                            {
+                                SignBlockSchema.ProtectDefinition(btr, tr3);
+                                SignBlockSchema.SetState(br, signState);
+                                SignBlockSchema.ProtectDefinition(btr, tr3);
+                            }
+                            catch (System.Exception ex)
+                            {
+                                ed.WriteMessage("\n[XYD 错误] " + ex.Message);
+                                return;
+                            }
+                        }
+                        if (titlePaper != null)
+                        {
+                            try { TitleFrameLibrary.SetPaper(br, blockName, titlePaper); }
                             catch (System.Exception ex)
                             {
                                 ed.WriteMessage("\n[XYD 错误] " + ex.Message);
@@ -380,7 +396,8 @@ namespace XYDSignTool
         {
             if (blocks.Has(requested)) return blocks[requested];
             const string prefix = "XYD-TITLEBLOCK_";
-            if (!requested.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return ObjectId.Null;
+            if (TitleFrameLibrary.IsNativeFrame(requested) || !requested.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return ObjectId.Null;
             string suffix = requested.Substring(prefix.Length);
             string size = TitleBlockRecognitionSettings.ExtractPageSizeFromBlockName(suffix);
             bool cover = suffix.Contains("封面");
@@ -389,6 +406,7 @@ namespace XYDSignTool
             {
                 var btr = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
                 if (btr.IsLayout || btr.IsAnonymous || !btr.HasAttributeDefinitions || btr.Name.Contains("封面") != cover) continue;
+                if (TitleFrameLibrary.IsNativeFrame(btr.Name)) continue;
                 if (TitleBlockRecognitionSettings.ExtractPageSizeFromBlockName(btr.Name) != size) continue;
                 bool title = false;
                 foreach (ObjectId child in btr) { var a = tr.GetObject(child, OpenMode.ForRead) as AttributeDefinition; if (a != null && a.Tag.Equals("DRAWTITLE", StringComparison.OrdinalIgnoreCase)) title = true; }

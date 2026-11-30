@@ -223,7 +223,7 @@ namespace XYDSignTool
             dropFrame.Items.Add(CreateButton("A2+1.75 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+1.75", "frame"));
             dropFrame.Items.Add(CreateButton("A2+2 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+2", "frame"));
             dropFrame.Items.Add(CreateButton("A3 横向图框", "XYD_INS:XYD-TITLEBLOCK_A3", "frame"));
-            dropFrame.Items.Add(CreateButton("A3+0.25 横向图框", "XYD_INS:XYD-TITLEBLOCK_A3+0.25", "frame"));
+            dropFrame.Items.Add(CreateButton("A3+0.25 自定义图框", "XYD_INS:XYD-TITLEBLOCK_A3+0.25", "frame"));
             dropFrame.Items.Add(CreateButton("A3+0.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A3+0.5", "frame"));
             dropFrame.Items.Add(CreateButton("A4 图框", "XYD_INS:XYD-TITLEBLOCK_A4", "frame"));
             AddCompactColumn(panelLib, dropSign, dropFrame,
@@ -237,8 +237,6 @@ namespace XYDSignTool
             AddCompactColumn(panelSign,
                 CreateButton("图内表格", "XYD_CAD ", "table", "图内生成表格"),
                 CreateButton("导出清单", "XYD_XLS ", "dir", "导出普通清单"),
-                CreateButton("属性编辑", "XYD_EDIT ", "edit", "图纸属性编辑"));
-            AddCompactColumn(panelSign,
                 CreateButton("JSON 库", "XYD_JSON ", "json", "导出 JSON 库"));
 
             RibbonPanelSource panelBatch = CreatePanel(tab, "出图与目录");
@@ -376,7 +374,7 @@ namespace XYDSignTool
         {
             switch ((command ?? "").Trim().ToUpperInvariant())
             {
-                case "XYD_SIGN_CENTER": return "提取、勾选列、编辑及跨文件回写标识清单。";
+                case "XYD_SIGN_CENTER": return "提取、调序、编辑及跨文件回写标识清单，可显示不计数标识。";
                 case "XYD_SIGN_MAPPING": return "选择属性块样本，配置清单列映射并保存模板。";
                 case "XYD_TITLEBLOCK_EDIT": return "提取任意图框属性，批量编辑并同步本地电子签。";
                 case "XYD_LINE2PL": return "曲线转 PL 或合并已有 PL；命令行 D 切换保留数据、Z 切换统一高程、F 设置拟合误差。默认不保留数据、顶点统一 Z=0，支持端点容差及多组合并。";
@@ -388,14 +386,12 @@ namespace XYDSignTool
                     return "在当前图纸中生成标识统计表格。";
                 case "XYD_XLS":
                     return "导出当前图纸的普通标识清单。";
-                case "XYD_EDIT":
-                    return "批量编辑标识的尺寸、数量、用电量、备注和是否计数等属性。";
                 case "XYD_JSON":
                     return "导出标识数据 JSON，用于后续复用或外部处理。";
                 case "XYD_BATCHPRINT":
                     return "按图框识别结果批量输出 PDF。";
                 case "XYD_BATCHOLE":
-                    return "调用外挂 LSP 批量导入图片，结束后自动恢复 CAD 对话框设置。";
+                    return "将整个文件夹或多选的图片嵌入 DWG。可直接指定插入点，或先设置来源、尺寸、间距和行列数。";
                 case "XYD_DIRECTORY":
                     return "提取并双向编辑图框属性，生成、导入或导出图纸目录。";
                 case "XYD_TITLEBLOCK_RULES":
@@ -486,6 +482,7 @@ namespace XYDSignTool
                    name.Equals("XYD_COUNTBLK.lsp", StringComparison.OrdinalIgnoreCase) ||
                    name.Equals("XYD_FINDTEXT.lsp", StringComparison.OrdinalIgnoreCase) ||
                    name.Equals("统计线段长度.lsp", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("XYD_BATCHOLE.lsp", StringComparison.OrdinalIgnoreCase) ||
                    name.Equals("BatchOLE_V3.1批量导入图片.lsp", StringComparison.OrdinalIgnoreCase);
         }
     }

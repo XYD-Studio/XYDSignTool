@@ -11,7 +11,7 @@ using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace XYDSignTool.Tests
 {
-    public class V13Tests
+    public partial class V13Tests
     {
         private static string Root { get { return Environment.GetEnvironmentVariable("XYD_V13_TEST_ROOT"); } }
         [CommandMethod("XYD_V13_INSPECT")]
@@ -79,6 +79,8 @@ namespace XYDSignTool.Tests
                 TestMapping(); output.Add("PASS mapping: empty title / layout / source conflict / backups / summarization / selected exports");
                 TestSources(); output.Add("PASS sources: multi-block same column / model and layout / constants / same filename different directories / readonly / unsaved document memory write");
                 TestStandard(); output.Add("PASS standard signs: quantity inference / count filtering / cost arithmetic / successive size edits / shared bilingual conflict / full JSON roundtrip");
+                TestSignOrder(Path.Combine(Root, "artifacts", "v13-tests")); output.Add("PASS standard sign order: common order / regional override / edited output / area subtotals");
+                TestManualRowMoves(Path.Combine(Root, "artifacts", "v13-tests")); output.Add("PASS manual sign row movements, export and count writeback");
                 TestDynamicSigns(); output.Add("PASS dynamic signs: five states / independent stretch and properties / mixed legacy / guarded edit / DWG roundtrip");
                 TestSignatures(); output.Add("PASS signatures: 100 people -> 8 definitions / multi-position / name visibility / repeat / replacement / nested privacy");
                 TestResources(); output.Add("PASS resources: canonical aliases for all title blocks / full paper tokens / CAD tables");
@@ -223,6 +225,375 @@ namespace XYDSignTool.Tests
             all[0].Cells["Area"].Value = "新增区域"; StandardSignAdapter.RefreshCalculated(all[0]);
             var reordered = StandardSignAdapter.SortRows(all, new[] { "区域一" }); Check(reordered.Last().Area == "新增区域" && reordered.Last().Category != reordered.First().Category, "edited areas regroup exports and subtotals");
         }
+        [CommandMethod("XYD_SIGN_ORDER_TEST")]
+        public void VerifySignOrder()
+        {
+            string output = Path.Combine(Root, "artifacts", "v13-tests");
+            try
+            {
+                TestSignOrder(output);
+                TestManualRowMoves(output);
+                File.WriteAllText(Path.Combine(output, "sign-order-results.txt"),
+                    "PASS: region and global moves, regional override and reset, cancel, stable preview, edits, count filter, CAD, Excel, cost subtotals, both JSON formats, manual blocks, filtering, reset and count writeback");
+            }
+            catch (System.Exception ex)
+            {
+                File.WriteAllText(Path.Combine(output, "sign-order-results.txt"), "FAIL " + ex);
+            }
+        }
+
+        private static void TestSignOrder(string output)
+        {
+            TestDefaultInstallationOrder();
+            var signs = new List<SignItem>
+            {
+                SortFixture("站房", "嵌入", "A01", "RoomWall"),
+                SortFixture("站台", "落地", "B04", "PlatformFloor"),
+                SortFixture("站台", "嵌入", "B02", "PlatformWall"),
+                SortFixture("站房", "落地", "A04", "RoomFloor4"),
+                SortFixture("站房", " 落地 ", "a02", "RoomFloor2First", "XYD-SIGNBLOCK_D"),
+                SortFixture("站房", "落地", "A02", "RoomFloor2Second"),
+                SortFixture("站台", "", "B01", "PlatformBlank"),
+                SortFixture("站房", null, "A00", "RoomBlank"),
+                SortFixture("站台", "嵌入", "B09", "PlatformWall9"),
+                SortFixture("站台", "嵌入", "B03", "PlatformExcluded")
+            };
+            signs.Last().IsCount = "否";
+
+            const BindingFlags internalInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var ctor = typeof(AreaSorterWindow).GetConstructor(internalInstance, null, new[] { typeof(List<SignItem>) }, null);
+            var cancelled = (AreaSorterWindow)ctor.Invoke(new object[] { signs });
+            var cancelledControls = (System.Windows.DependencyObject)cancelled.Content;
+            var cancelledArea = SortControls<System.Windows.Controls.ListBox>(cancelledControls).Single(list => list.Name == "AreaOrderList");
+            MoveSortEntry(cancelledArea, 1, "▲ 上移");
+            Click(SortControls<System.Windows.Controls.Button>(cancelledControls).Single(b => Equals(b.Content, "取消")));
+            Check(!cancelled.IsConfirmed && signs.All(sign => sign.CategoryId == -1), "cancel leaves source untouched");
+
+            var sorter = (AreaSorterWindow)ctor.Invoke(new object[] { signs });
+            var controls = (System.Windows.DependencyObject)sorter.Content;
+            var area = SortControls<System.Windows.Controls.ListBox>(controls).Single(list => list.Name == "AreaOrderList");
+            var global = SortControls<System.Windows.Controls.ListBox>(controls).Single(list => list.Name == "GlobalInstallOrderList");
+            var local = SortControls<System.Windows.Controls.ListBox>(controls).Single(list => list.Name == "RegionalInstallOrderList");
+            var tabs = SortControls<System.Windows.Controls.TabControl>(controls).Single();
+            Check(area.Items.Cast<string>().SequenceEqual(new[] { "站房", "站台" }), "default region heuristic");
+            Check(global.Items.Cast<string>().SequenceEqual(new[] { "嵌入", "落地", "" }), "default install order and one blank");
+            Check(!SortControls<System.Windows.Controls.Button>(System.Windows.LogicalTreeHelper.GetParent(area)).Single(b => Equals(b.Content, "▲ 上移")).IsEnabled, "cannot move above first entry");
+            MoveSortEntry(area, 1, "▲ 上移");
+            MoveSortEntry(area, 0, "▼ 下移");
+            MoveSortEntry(area, 1, "▲ 上移");
+            MoveSortEntry(global, 1, "▲ 上移");
+            tabs.SelectedIndex = 1;
+            Check(local.Items.Cast<string>().SequenceEqual(new[] { "落地", "嵌入", "" }), "selected region inherits global changes");
+            MoveSortEntry(local, 1, "▲ 上移");
+            tabs.SelectedIndex = 0;
+            MoveSortEntry(global, 2, "▲ 上移");
+            tabs.SelectedIndex = 1;
+            Check(local.Items.Cast<string>().SequenceEqual(new[] { "嵌入", "落地", "" }), "regional override survives global changes");
+            area.SelectedIndex = 1;
+            Check(local.Items.Cast<string>().SequenceEqual(new[] { "落地", "", "嵌入" }), "other region still uses global order");
+            area.SelectedIndex = 0;
+            Click(SortControls<System.Windows.Controls.Button>(controls).Single(b => Equals(b.Content, "恢复通用顺序")));
+            Check(local.Items.Cast<string>().SequenceEqual(new[] { "落地", "", "嵌入" }), "reset restores current global order");
+            MoveSortEntry(local, 2, "▲ 上移");
+            MoveSortEntry(local, 1, "▲ 上移");
+            MoveSortEntry(local, 1, "▼ 下移");
+            MoveSortEntry(local, 2, "▲ 上移");
+            RenderWindow(sorter, "sign-order-dialog.png");
+            Click(SortControls<System.Windows.Controls.Button>(controls).Single(b => Equals(b.Content, "确定")));
+            Check(sorter.IsConfirmed, "confirm records the choices");
+
+            object order = typeof(AreaSorterWindow).GetMethod("CreateOrder", internalInstance).Invoke(sorter, new object[] { signs });
+            var sorted = (List<SignItem>)order.GetType().GetMethod("SortSigns", internalInstance).Invoke(order, new object[] { signs });
+            string[] preview = { "PlatformWall", "PlatformExcluded", "PlatformWall9", "PlatformFloor", "PlatformBlank",
+                "RoomFloor2First", "RoomFloor2Second", "RoomFloor4", "RoomBlank", "RoomWall" };
+            Check(sorted.Select(sign => sign.Name).SequenceEqual(preview), "area, installation, number and stable ties");
+            Check(sorted.Select(sign => sign.CategoryId).Distinct().SequenceEqual(new[] { 0, 1 }), "category identifies only the area");
+
+            var completeJson = Path.Combine(output, "sign-order-full.json");
+            AttributeReportExporter.FullJson(completeJson, sorted.Where(sign => sign.IsCount == "是"));
+            Check(SignExtractor.ReadJson(completeJson).Select(sign => sign.Name).SequenceEqual(preview.Where(name => name != "PlatformExcluded")),
+                "complete JSON preserves order");
+
+            var profile = StandardSignAdapter.Profile(true);
+            var rows = StandardSignAdapter.Rows(sorted);
+            var center = (AttributeCenterWindow)typeof(AttributeCenterWindow).GetConstructor(internalInstance, null,
+                new[] { typeof(AttributeMappingProfile), typeof(List<AttributeRecord>), typeof(bool), typeof(bool), order.GetType() }, null)
+                .Invoke(new[] { (object)profile, rows, true, true, order });
+            var outputRows = typeof(AttributeCenterWindow).GetMethod("OutputRows", internalInstance);
+            var unchanged = (List<AttributeRecord>)outputRows.Invoke(center, null);
+            Check(unchanged.Select(row => row.Value("Name")).SequenceEqual(preview.Where(name => name != "PlatformExcluded")),
+                "unmodified output matches the preview and excludes uncounted signs");
+            rows.Single(row => row.Value("Name") == "PlatformWall9").Cells["No"].Value = "B00";
+            rows.Single(row => row.Value("Name") == "RoomFloor4").Cells["No"].Value = "A02";
+            rows.Single(row => row.Value("Name") == "PlatformFloor").Cells["InstallType"].Value = "新方式";
+            rows.Single(row => row.Value("Name") == "RoomWall").Cells["Area"].Value = "新区";
+            var exported = (List<AttributeRecord>)outputRows.Invoke(center, null);
+            center.Close();
+
+            string[] expected = { "PlatformWall9", "PlatformWall", "PlatformBlank", "PlatformFloor",
+                "RoomFloor4", "RoomFloor2First", "RoomFloor2Second", "RoomBlank", "RoomWall" };
+            Check(exported.Select(row => row.Value("Name")).SequenceEqual(expected), "output recalculates edited area, type and number");
+            var columns = new[] { "Name", "No", "InstallType", "Qty", "TotalPrice" }
+                .Select(id => profile.Columns.Single(column => column.Id == id)).ToList();
+            foreach (bool cost in new[] { false, true })
+            {
+                string excel = Path.Combine(output, cost ? "sign-order-cost.xls" : "sign-order-list.xls");
+                AttributeReportExporter.Excel(excel, exported, columns, cost, true);
+                string html = File.ReadAllText(excel);
+                CheckOrderedText(html, expected.Select(name => "<td>" + name + "</td>"));
+                if (cost)
+                    Check(System.Text.RegularExpressions.Regex.Matches(html, "<td>小计</td><td></td><td></td><td>4</td><td>80</td>").Count == 2 &&
+                        html.Contains("<td>小计</td><td></td><td></td><td>1</td><td>20</td>") &&
+                        html.Contains("<td>总计</td><td></td><td></td><td>9</td><td>180</td>"), "one correct subtotal per area");
+            }
+            string json = Path.Combine(output, "sign-order-list.json");
+            AttributeReportExporter.Json(json, exported, columns);
+            CheckOrderedText(File.ReadAllText(json), expected.Select(name => "\"" + name + "\""));
+
+            var db = Application.DocumentManager.MdiActiveDocument.Database;
+            AttributeReportExporter.Cad(db, Point3d.Origin, exported, columns, "排序验证", true);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                var table = space.Cast<ObjectId>().Select(id => tr.GetObject(id, OpenMode.ForRead)).OfType<Table>().Last();
+                string[] cadRows = { "站台数量清单", "PlatformWall9", "PlatformWall", "PlatformBlank", "PlatformFloor",
+                    "站房数量清单", "RoomFloor4", "RoomFloor2First", "RoomFloor2Second", "RoomBlank", "新区数量清单", "RoomWall" };
+                Check(Enumerable.Range(2, table.Rows.Count - 2).Select(i => table.Cells[i, 0].TextString).SequenceEqual(cadRows),
+                    "CAD table has ordered detail rows and one header per area");
+            }
+        }
+
+        private static void TestDefaultInstallationOrder()
+        {
+            var specified = ("吊挂/吊挂式/悬挂/动静结合/动静结合式/双面动静结合/单面动静结合/" +
+                "嵌入/嵌入式/镶嵌/镶嵌式/落地式/落地/贴附式/贴附/粘贴/粘贴式/贴膜/丝印式").Split('/');
+            var options = new[] { null, "自定义Z", " ", "自定义A", " 吊挂 ", "自定义Z " }
+                .Concat(specified.Reverse()).ToList();
+            var sortOrder = typeof(SignItem).Assembly.GetType("XYDSignTool.SignSortOrder");
+            var defaults = sortOrder.GetMethod("DefaultInstallTypes", BindingFlags.NonPublic | BindingFlags.Static);
+            var sortedOptions = (IEnumerable<string>)defaults.Invoke(null, new object[] { options });
+            Check(sortedOptions.SequenceEqual(specified.Concat(new[] { "自定义Z", "自定义A", "" })),
+                "all preferred labels, trim and deduplicate, unlisted first appearance, empty last");
+
+            var signs = new[]
+            {
+                SortFixture("站房", "贴附", "001", "attached"),
+                SortFixture("站台", " 吊挂 ", "099", "second area"),
+                SortFixture("站房", null, "001", "blank"),
+                SortFixture("站房", "吊挂式", "001", "suspended style"),
+                SortFixture("站房", "吊挂", "015", "suspended 15"),
+                SortFixture("站房", " 吊挂 ", "003", "suspended 03"),
+                SortFixture("站房", "落地", "001", "floor"),
+                SortFixture("站房", "自定义Z", "009", "unlisted first"),
+                SortFixture("站房", "自定义A", "001", "unlisted second")
+            };
+            var rows = StandardSignAdapter.SortRows(StandardSignAdapter.Rows(signs), new[] { "站房", "站台" });
+            Check(rows.Select(row => row.Value("Name")).SequenceEqual(new[]
+            {
+                "suspended 03", "suspended 15", "suspended style", "floor", "attached", "unlisted first", "unlisted second", "blank", "second area"
+            }), "area, label and number decide row order with missing labels omitted");
+            Check(rows[0].Value("InstallType") == " 吊挂 ", "sorting preserves source label");
+        }
+
+        private static List<SignItem> RowMoveFixtures()
+        {
+            var signs = new List<SignItem>
+            {
+                SortFixture("站房", "嵌入", "A01", "Row01"),
+                SortFixture("站房", "嵌入", "A02", "Hidden02"),
+                SortFixture("站房", "嵌入", "A03", "Row03"),
+                SortFixture("站房", "嵌入", "A04", "Hidden04"),
+                SortFixture("站房", "落地", "A05", "Row05"),
+                SortFixture("站房", "落地", "A06", "Row06"),
+                SortFixture("站台", "嵌入", "B01", "Row07"),
+                SortFixture("站台", "嵌入", "B02", "Row08"),
+                SortFixture("站房", "落地", "A09", "Excluded09")
+            };
+            signs.Last().IsCount = "否";
+            return signs;
+        }
+
+        [CommandMethod("XYD_SIGN_ROWS_DESKTOP_TEST")]
+        public void OpenDesktopRowMoveFixture()
+        {
+            var profile = StandardSignAdapter.Profile(false);
+            profile.Columns.Single(column => column.Id == "Area").Visible = true;
+            var rows = StandardSignAdapter.Rows(RowMoveFixtures());
+            var window = new AttributeCenterWindow(profile, rows, true);
+            window.Title = "标识清单中心 · 调行测试";
+            if (Environment.GetEnvironmentVariable("XYD_DESKTOP_ROW_BLOCK") == "1")
+            {
+                var grid = SortControls<System.Windows.Controls.DataGrid>((System.Windows.DependencyObject)window.Content).Single();
+                window.Loaded += (sender, args) =>
+                {
+                    grid.SelectedItems.Add(rows[0]);
+                    grid.SelectedItems.Add(rows[1]);
+                };
+            }
+            Application.ShowModalWindow(window);
+        }
+
+        private static void TestManualRowMoves(string output)
+        {
+            var signs = RowMoveFixtures();
+            var profile = StandardSignAdapter.Profile(true);
+            var rows = StandardSignAdapter.Rows(signs);
+            var center = new AttributeCenterWindow(profile, rows, true, true);
+            var root = (System.Windows.DependencyObject)center.Content;
+            var grid = SortControls<System.Windows.Controls.DataGrid>(root).Single();
+            var toggle = SortControls<System.Windows.Controls.CheckBox>(root).Single(box => Equals(box.Content, "显示不计数标识"));
+            var outputRows = typeof(AttributeCenterWindow).GetMethod("OutputRows", BindingFlags.NonPublic | BindingFlags.Instance);
+            Action<string> command = label => Click(SortControls<System.Windows.Controls.Button>(root).Single(button => Equals(button.Content, label)));
+            Action<AttributeRecord[]> select = selected =>
+            {
+                grid.SelectedItems.Clear();
+                foreach (var row in selected) grid.SelectedItems.Add(row);
+            };
+            Func<string> displayed = () => string.Join(",", grid.Items.Cast<AttributeRecord>().Select(row => row.Value("Name")));
+            const string initial = "Row01,Hidden02,Row03,Hidden04,Row05,Row06,Row07,Row08";
+            Check(displayed() == initial && toggle.IsChecked == false, "excluded signs hidden by default");
+
+            select(new[] { rows[0] });
+            command("移动到…");
+            select(new[] { rows[4] });
+            command("放在之后");
+            Check(displayed() == "Hidden02,Row03,Hidden04,Row05,Row01,Row06,Row07,Row08", "single row moves across installation types");
+
+            select(new[] { rows[4], rows[0] });
+            command("移动到…");
+            select(new[] { rows[1] });
+            command("放在之前");
+            const string blockMoved = "Row05,Row01,Hidden02,Row03,Hidden04,Row06,Row07,Row08";
+            Check(displayed() == blockMoved, "block moves with its internal order");
+
+            select(new[] { rows[3], rows[5] });
+            command("移动到…");
+            select(new[] { rows[7] });
+            command("放在之前");
+            Check(displayed() == blockMoved, "cross-region placement is rejected");
+            command("取消移动");
+            Check(displayed() == blockMoved, "cancel preserves order");
+
+            var fields = SortControls<System.Windows.Controls.ComboBox>(root)
+                .Single(combo => ReferenceEquals(combo.ItemsSource, profile.Columns));
+            fields.SelectedItem = profile.Columns.Single(column => column.Id == "Name");
+            SortControls<System.Windows.Controls.TextBox>(root).First().Text = "Row";
+            command("筛选");
+            select(new[] { rows[2], rows[5] });
+            command("移动到…");
+            select(new[] { rows[4] });
+            command("放在之前");
+            Check(displayed() == "Row03,Row06,Row05,Row01,Row07,Row08", "visible consecutive rows can move while filtered");
+            command("清除筛选");
+            const string filteredMove = "Row03,Row06,Row05,Row01,Hidden02,Hidden04,Row07,Row08";
+            Check(displayed() == filteredMove, "filtered-out rows preserve relative order");
+
+            toggle.IsChecked = true;
+            toggle.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(grid.Items.Contains(rows[8]), "show excluded");
+            Check(!((List<AttributeRecord>)outputRows.Invoke(center, null)).Contains(rows[8]), "shown excluded row omitted from reports");
+            rows[8].Cells["IsCount"].Value = "是";
+            rows[7].Cells["Area"].Value = "站房";
+            var ordered = (List<AttributeRecord>)outputRows.Invoke(center, null);
+            string[] expected = { "Row03", "Row06", "Row05", "Row01", "Hidden02", "Hidden04", "Excluded09", "Row08", "Row07" };
+            Check(ordered.Select(row => row.Value("Name")).SequenceEqual(expected), "reactivated row exports and edited region entry is appended");
+            Check(ordered.GroupBy(row => row.Category).Select(group => group.Count()).SequenceEqual(new[] { 8, 1 }), "area categories are preserved");
+            var columns = new[] { "Name", "No", "Qty", "TotalPrice" }
+                .Select(id => profile.Columns.Single(column => column.Id == id)).ToList();
+            foreach (bool cost in new[] { false, true })
+            {
+                string excel = Path.Combine(output, cost ? "manual-row-cost.xls" : "manual-row-list.xls");
+                AttributeReportExporter.Excel(excel, ordered, columns, cost, true);
+                string html = File.ReadAllText(excel);
+                CheckOrderedText(html, expected.Select(name => "<td>" + name + "</td>"));
+                if (cost)
+                    Check(html.Contains("<td>小计</td><td></td><td>8</td><td>160</td>") &&
+                        html.Contains("<td>小计</td><td></td><td>1</td><td>20</td>") &&
+                        html.Contains("<td>总计</td><td></td><td>9</td><td>180</td>"), "manual order preserves area subtotals");
+            }
+            string json = Path.Combine(output, "manual-row-list.json");
+            AttributeReportExporter.Json(json, ordered, columns);
+            CheckOrderedText(File.ReadAllText(json), expected.Select(name => "\"" + name + "\""));
+
+            var db = Application.DocumentManager.MdiActiveDocument.Database;
+            AttributeReportExporter.Cad(db, Point3d.Origin, ordered, columns, "手动调行验证", true);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                var table = space.Cast<ObjectId>().Select(id => tr.GetObject(id, OpenMode.ForRead)).OfType<Table>()
+                    .Single(item => item.Cells[0, 0].TextString == "手动调行验证");
+                string[] cadRows = new[] { "站房数量清单" }.Concat(expected.Take(8))
+                    .Concat(new[] { "站台数量清单", "Row07" }).ToArray();
+                Check(Enumerable.Range(2, table.Rows.Count - 2).Select(i => table.Cells[i, 0].TextString).SequenceEqual(cadRows),
+                    "manual order reaches CAD with one header per area");
+            }
+            command("恢复自动排序");
+            Check(displayed() == "Row01,Hidden02,Row03,Hidden04,Row08,Row05,Row06,Excluded09,Row07", "restore uses current automatic sort values");
+            center.Close();
+
+            string drawing = Path.Combine(output, "manual-row-count.dwg");
+            using (var fixture = new Database(true, true))
+            {
+                CreateFrame(fixture, "XYD-SIGNBLOCK_A", new Dictionary<string, string>
+                {
+                    { "--XYDAREA", "站房" }, { "XYD-NUMBER", "A10" }, { "--XYDISCOUNT", "否" },
+                    { "XYD-SIZE", "1000*1000" }, { "XYD-QTY", "1" }
+                });
+                fixture.SaveAs(drawing, DwgVersion.AC1027);
+            }
+            using (var fixture = new Database(false, true))
+            {
+                fixture.ReadDwgFile(drawing, FileShare.Read, true, "");
+                var excluded = SignExtractor.ExtractFromDatabase(fixture, true).Single();
+                var row = StandardSignAdapter.Rows(new[] { excluded }).Single();
+                row.OpenDatabase = null;
+                row.ObjectId = ObjectId.Null;
+                row.FilePath = drawing;
+                row.Cells["IsCount"].Value = "是";
+                fixture.CloseInput(true);
+                Check(AttributeMappingWriter.Write(new[] { row }, profile, false).Updated == 1, "excluded sign can be reactivated in DWG");
+            }
+            Check(SignExtractor.ExtractExternalDatabase(drawing).Single().IsCount == "是", "reactivated DWG sign participates in later extraction");
+        }
+
+        private static SignItem SortFixture(string area, string type, string number, string name, string block = "XYD-SIGNBLOCK_A")
+        {
+            return new SignItem { Area = area, InstallType = type, No = number, Name = name, BlockName = block, IsCount = "是",
+                CategoryId = -1, Mode = "NORMAL", Qty = 1, Width = 1000, Height = 1000, BasePrice = 20, Tech = "排序验证工艺" };
+        }
+
+        private static IEnumerable<T> SortControls<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+        {
+            if (root is T match) yield return match;
+            foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(root).OfType<System.Windows.DependencyObject>())
+                foreach (var control in SortControls<T>(child))
+                    yield return control;
+        }
+
+        private static void MoveSortEntry(System.Windows.Controls.ListBox list, int index, string direction)
+        {
+            list.SelectedIndex = index;
+            Click(SortControls<System.Windows.Controls.Button>(System.Windows.LogicalTreeHelper.GetParent(list))
+                .Single(button => Equals(button.Content, direction)));
+        }
+
+        private static void Click(System.Windows.Controls.Button button)
+        {
+            Check(button.IsEnabled, "enabled button: " + button.Content);
+            button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        }
+
+        private static void CheckOrderedText(string text, IEnumerable<string> values)
+        {
+            int offset = 0;
+            foreach (string value in values)
+            {
+                int found = text.IndexOf(value, offset, StringComparison.Ordinal);
+                Check(found >= 0, "ordered output contains " + value);
+                offset = found + value.Length;
+            }
+        }
+
         private static void TestDynamicSigns()
         {
             const string unified = "XYD-SIGNBLOCK_DYNAMIC";
@@ -510,6 +881,145 @@ namespace XYDSignTool.Tests
                 if (File.Exists(scratch)) File.Delete(scratch); if (!string.IsNullOrEmpty(backup) && File.Exists(backup)) File.Delete(backup); NativePlotEngine.RefreshPlotConfigurationList();
             }
         }
+
+        [CommandMethod("XYD_PLOT_ORIENTATION_TEST")]
+        public void PlotOrientation()
+        {
+            string output = Environment.GetEnvironmentVariable("XYD_PLOT_ORIENTATION_TEST_OUTPUT");
+            if (string.IsNullOrWhiteSpace(output) || !Directory.Exists(output))
+                throw new InvalidOperationException("Plot orientation test output directory is missing.");
+            string results = Path.Combine(output, "results.txt");
+            try
+            {
+                TestPlotOrientation(output);
+                File.WriteAllText(results, "PASS rotated model and paper layout plots restored their original views\n");
+            }
+            catch (System.Exception ex)
+            {
+                File.WriteAllText(results, "FAIL " + ex + Environment.NewLine);
+            }
+        }
+
+        private static void TestPlotOrientation(string output)
+        {
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            Check(Path.GetFileName(doc.Name).Equals("orientation-input.dwg", StringComparison.OrdinalIgnoreCase),
+                "orientation regression must use the scratch drawing");
+            var database = doc.Database;
+            var editor = doc.Editor;
+            var layouts = LayoutManager.Current;
+            string previousLayout = layouts.CurrentLayout;
+            Matrix3d previousUcs = editor.CurrentUserCoordinateSystem;
+            string printer = NativePlotEngine.GetAvailablePrinters()
+                .First(device => device.Equals("DWG To PDF.pc3", StringComparison.OrdinalIgnoreCase));
+            string media = NativePlotEngine.TryMatchMedia("A4", NativePlotEngine.GetMediaInfoList(printer));
+            Check(database.PlotStyleMode && media != null &&
+                NativePlotEngine.ResolveColorPlotStyle("monochrome.ctb") != null, "PDF plot device, A4 and CTB are available");
+
+            const string name = "XYD-TITLEBLOCK_A4_ROTATION_QA";
+            var attributes = new Dictionary<string, string>
+            {
+                { "DRAWTITLE", "Rotation test" }, { "DRAWNUM", "QA" }, { "PAGESIZE", "A4" }
+            };
+            ObjectId paperLayout = layouts.CreateLayout("XYD Rotation QA");
+            ObjectId baseline = CreateFrame(database, name, attributes, transformed: false, position: new Point3d(2000, 1000, 0));
+            ObjectId paperSpace;
+            using (var tr = database.TransactionManager.StartTransaction())
+            {
+                paperSpace = ((Layout)tr.GetObject(paperLayout, OpenMode.ForRead)).BlockTableRecordId;
+                var insert = (BlockReference)tr.GetObject(baseline, OpenMode.ForRead);
+                var definition = (BlockTableRecord)tr.GetObject(insert.BlockTableRecord, OpenMode.ForWrite);
+                // The border gives a stable crop. Asymmetric marks identify a rotation or a mirror
+                // even when the page itself has been rotated to fit the A4 sheet.
+                AddOrientationRectangle(definition, tr, 0, 0, 400, 200);
+                AddOrientationRectangle(definition, tr, 25, 132, 94, 170);
+                var circle = new Circle(new Point3d(313, 57, 0), Vector3d.ZAxis, 24);
+                definition.AppendEntity(circle);
+                tr.AddNewlyCreatedDBObject(circle, true);
+                tr.Commit();
+            }
+            ObjectId model = CreateFrame(database, name, attributes, transformed: false, position: new Point3d(539821, 4650220, 17));
+            ObjectId paper = CreateFrame(database, name, attributes, paperSpace, transformed: false, position: new Point3d(1000, 800, 0));
+            ObjectId obliquePaper = CreateFrame(database, name, attributes, paperSpace, transformed: false, position: new Point3d(110, 240, 0));
+            using (var tr = database.TransactionManager.StartTransaction())
+            {
+                ((BlockReference)tr.GetObject(model, OpenMode.ForWrite)).Rotation = 3.75755;
+                ((BlockReference)tr.GetObject(obliquePaper, OpenMode.ForWrite)).Rotation = -.47;
+                foreach (ObjectId id in new[] { baseline, model, paper, obliquePaper })
+                    foreach (ObjectId attributeId in ((BlockReference)tr.GetObject(id, OpenMode.ForRead)).AttributeCollection)
+                        ((AttributeReference)tr.GetObject(attributeId, OpenMode.ForWrite)).Invisible = true;
+                tr.Commit();
+            }
+
+            var frames = TitleBlockExtractor.ScanDatabase(database, doc.Name).ToDictionary(frame => frame.ObjId);
+            try
+            {
+                layouts.CurrentLayout = "Model";
+                using (var view = editor.GetCurrentView())
+                {
+                    view.ViewDirection = Vector3d.ZAxis;
+                    view.ViewTwist = .61;
+                    view.Target = new Point3d(140, -230, 3);
+                    view.CenterPoint = new Point2d(120, -30);
+                    view.Width = 970;
+                    view.Height = 420;
+                    editor.SetCurrentView(view);
+                }
+                editor.CurrentUserCoordinateSystem = Matrix3d.Displacement(new Vector3d(15, 25, 0))
+                    * Matrix3d.Rotation(.35, Vector3d.ZAxis, Point3d.Origin);
+                PlotAndCheckView(frames[baseline], "baseline");
+                PlotAndCheckView(frames[model], "rotated-model");
+                PlotAndCheckView(frames[paper], "paper-from-model");
+                layouts.CurrentLayout = "XYD Rotation QA";
+                PlotAndCheckView(frames[paper], "paper-active");
+                PlotAndCheckView(frames[obliquePaper], "oblique-paper");
+            }
+            finally
+            {
+                layouts.CurrentLayout = previousLayout;
+                editor.CurrentUserCoordinateSystem = previousUcs;
+            }
+
+            void PlotAndCheckView(TitleBlockModel frame, string fixture)
+            {
+                string layout = layouts.CurrentLayout;
+                object viewport = Application.GetSystemVariable("CVPORT");
+                Matrix3d ucs = editor.CurrentUserCoordinateSystem;
+                using (var before = editor.GetCurrentView())
+                {
+                    string pdf = Path.Combine(output, fixture + ".pdf");
+                    Check(NativePlotEngine.PlotToPdf(database, frame, pdf, printer, media, "monochrome.ctb") &&
+                        File.Exists(pdf) && new FileInfo(pdf).Length > 1000, fixture + " produces a PDF");
+                    Check(layouts.CurrentLayout == layout && Equals(Application.GetSystemVariable("CVPORT"), viewport),
+                        fixture + " restores layout and viewport");
+                    Check(editor.CurrentUserCoordinateSystem.IsEqualTo(ucs), fixture + " restores UCS");
+                    using (var after = editor.GetCurrentView())
+                    {
+                        double twist = before.ViewTwist - after.ViewTwist;
+                        Check(before.Target.DistanceTo(after.Target) < 1e-7 &&
+                            before.CenterPoint.GetDistanceTo(after.CenterPoint) < 1e-7 &&
+                            (before.ViewDirection - after.ViewDirection).Length < 1e-7 &&
+                            Math.Abs(before.Width - after.Width) < 1e-7 &&
+                            Math.Abs(before.Height - after.Height) < 1e-7 &&
+                            Math.Abs(Math.Atan2(Math.Sin(twist), Math.Cos(twist))) < 1e-7,
+                            fixture + " restores view orientation, location and bounds");
+                    }
+                }
+            }
+        }
+
+        private static void AddOrientationRectangle(BlockTableRecord definition, Transaction transaction,
+            double left, double bottom, double right, double top)
+        {
+            var border = new Polyline(4) { Closed = true };
+            border.AddVertexAt(0, new Point2d(left, bottom), 0, 0, 0);
+            border.AddVertexAt(1, new Point2d(right, bottom), 0, 0, 0);
+            border.AddVertexAt(2, new Point2d(right, top), 0, 0, 0);
+            border.AddVertexAt(3, new Point2d(left, top), 0, 0, 0);
+            definition.AppendEntity(border);
+            transaction.AddNewlyCreatedDBObject(border, true);
+        }
+
         [CommandMethod("XYD_V13_LINE_FIXTURE")]
         public void LineFixture()
         {

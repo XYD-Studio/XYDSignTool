@@ -16,6 +16,68 @@ namespace XYDSignTool
         internal const string Definition = "XYD-SIGNBLOCK_DYNAMIC";
         internal const string Visibility = "可见性";
         internal const string CountTag = "--XYDISCOUNT";
+        internal const string Prefix = "XYD-SIGNBLOCK_";
+
+        internal static bool TryClassify(BlockReference block, string name, IDictionary<string, string> tags,
+            out string state, out bool bilingual)
+        {
+            bool knownDynamic = name.Equals(Definition, StringComparison.OrdinalIgnoreCase);
+            bool hasDynamicTags = false;
+            if (!knownDynamic)
+                foreach (char key in "ADEFG")
+                    if (HasSignTags(tags, key + "_", key == 'D'))
+                    {
+                        hasDynamicTags = true;
+                        break;
+                    }
+
+            state = knownDynamic || hasDynamicTags ? ReadState(block) : null;
+            if (state != null && (knownDynamic || HasSignTags(tags, state.Substring(0, 1) + "_", state == "D型")))
+            {
+                bilingual = state == "D型";
+                return true;
+            }
+
+            state = null;
+            bool knownLegacy = name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+            if (knownLegacy && name.Length == Prefix.Length + 1 && "ABCDEFG".IndexOf(char.ToUpperInvariant(name[Prefix.Length])) >= 0)
+            {
+                bilingual = name.Equals(Prefix + "D", StringComparison.OrdinalIgnoreCase);
+                return true;
+            }
+
+            bilingual = HasSignTags(tags, "", true);
+            return !knownDynamic && (knownLegacy || bilingual || HasSignTags(tags, "", false));
+        }
+
+        private static bool HasSignTags(IDictionary<string, string> tags, string prefix, bool bilingual)
+        {
+            return tags.ContainsKey(prefix + "--XYDNAME") && tags.ContainsKey(prefix + "XYD-NUMBER") &&
+                (bilingual
+                    ? tags.ContainsKey(prefix + "XYD-CNSIZE") && tags.ContainsKey(prefix + "XYD-ENSIZE")
+                    : tags.ContainsKey(prefix + "XYD-SIZE"));
+        }
+
+        internal static int ProtectDefinition(BlockTableRecord definition, Transaction tr)
+        {
+            if (definition.IsLayout || definition.IsFromExternalReference || definition.IsFromOverlayReference ||
+                definition.IsDependent) return 0;
+
+            int changed = ProtectRecord(definition);
+            if (definition.IsDynamicBlock)
+                foreach (ObjectId id in definition.GetAnonymousBlockIds())
+                    if (tr.GetObject(id, OpenMode.ForRead, false) is BlockTableRecord representation)
+                        changed += ProtectRecord(representation);
+            return changed;
+        }
+
+        private static int ProtectRecord(BlockTableRecord definition)
+        {
+            if (!definition.Explodable) return 0;
+            if (!definition.IsWriteEnabled) definition.UpgradeOpen();
+            definition.Explodable = false;
+            return 1;
+        }
 
         internal static string ResolveTag(string tag, string state)
         {
@@ -66,15 +128,7 @@ namespace XYDSignTool
                 BlockTable bt = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
                 BlockTableRecord ms = tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead) as BlockTableRecord;
 
-                results.AddRange(ExtractFromBlockTableRecord(ms, tr, includeExcluded));
-                foreach (var item in results)
-                {
-                    var block = (BlockReference)tr.GetObject(item.ObjId, OpenMode.ForRead);
-                    item.SourceRecord = AttributeMappingService.Capture(db, db.Filename, "Model", block, tr);
-                    item.SourceRecord.Mode = item.Mode;
-                    if (item.BlockName.Equals(SignBlockSchema.Definition, StringComparison.OrdinalIgnoreCase))
-                        item.SourceRecord.SignState = SignBlockSchema.ReadState(block);
-                }
+                results.AddRange(ExtractFromBlockTableRecord(db, ms, tr, includeExcluded));
                 tr.Commit();
             }
             return results;
@@ -141,7 +195,35 @@ namespace XYDSignTool
             return item;
         }
 
-        private static List<SignItem> ExtractFromBlockTableRecord(BlockTableRecord btr, Transaction tr, bool includeExcluded)
+        internal static int ProtectLocalSigns(Database db)
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var blocks = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                var matched = new HashSet<ObjectId>();
+                foreach (ObjectId ownerId in blocks)
+                {
+                    var owner = (BlockTableRecord)tr.GetObject(ownerId, OpenMode.ForRead);
+                    if (owner.IsFromExternalReference || owner.IsFromOverlayReference || owner.IsDependent) continue;
+                    foreach (ObjectId id in owner)
+                    {
+                        if (!(tr.GetObject(id, OpenMode.ForRead) is BlockReference block)) continue;
+                        var definitionId = block.IsDynamicBlock ? block.DynamicBlockTableRecord : block.BlockTableRecord;
+                        if (matched.Contains(definitionId)) continue;
+                        if (SignBlockSchema.TryClassify(block, GetEffectiveBlockName(block, tr), GetAttributes(block, tr), out _, out _))
+                            matched.Add(definitionId);
+                    }
+                }
+
+                int changed = 0;
+                foreach (var id in matched)
+                    changed += SignBlockSchema.ProtectDefinition((BlockTableRecord)tr.GetObject(id, OpenMode.ForRead), tr);
+                tr.Commit();
+                return changed;
+            }
+        }
+
+        private static List<SignItem> ExtractFromBlockTableRecord(Database db, BlockTableRecord btr, Transaction tr, bool includeExcluded)
         {
             List<SignItem> items = new List<SignItem>();
             foreach (ObjectId id in btr)
@@ -152,14 +234,11 @@ namespace XYDSignTool
                 if (br != null)
                 {
                     string blockName = GetEffectiveBlockName(br, tr);
-                    if (blockName.StartsWith("XYD-SIGNBLOCK_", StringComparison.OrdinalIgnoreCase))
+                    var attrDict = GetAttributes(br, tr);
+                    if (SignBlockSchema.TryClassify(br, blockName, attrDict, out string state, out bool bilingual))
                     {
-                        bool unified = blockName.Equals(SignBlockSchema.Definition, StringComparison.OrdinalIgnoreCase);
-                        string state = unified ? SignBlockSchema.ReadState(br) : null;
-                        if (unified && state == null) continue;
-                        var attrDict = GetAttributes(br, tr);
                         if (!includeExcluded && NormalizeCountValue(GetDictValue(attrDict, SignBlockSchema.CountTag)) == "否") continue;
-                        if (unified)
+                        if (state != null)
                         {
                             string prefix = state.Substring(0, 1) + "_";
                             var active = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -175,15 +254,15 @@ namespace XYDSignTool
                         string areaName = attrDict.ContainsKey("--XYDAREA") ? attrDict["--XYDAREA"] : "未分配区域";
                         if (string.IsNullOrEmpty(areaName)) areaName = "未分配区域";
 
-                        if (state == "D型" || blockName.Equals("XYD-SIGNBLOCK_D", StringComparison.OrdinalIgnoreCase))
+                        if (bilingual)
                         {
                             // ★ 修正：传入 id (实体的 ObjectId)
-                            items.Add(BuildItem(id, blockName, attrDict, areaName, "CN"));
-                            items.Add(BuildItem(id, blockName, attrDict, areaName, "EN"));
+                            items.Add(BuildItem(db, tr, br, blockName, attrDict, areaName, "CN", state));
+                            items.Add(BuildItem(db, tr, br, blockName, attrDict, areaName, "EN", state));
                         }
                         else
                         {
-                            items.Add(BuildItem(id, blockName, attrDict, areaName, "NORMAL"));
+                            items.Add(BuildItem(db, tr, br, blockName, attrDict, areaName, "NORMAL", state));
                         }
                     }
                 }
@@ -191,12 +270,16 @@ namespace XYDSignTool
             return items;
         }
 
-        // ★ 修正：参数列表增加 ObjectId objId
-        private static SignItem BuildItem(ObjectId objId, string blockName, Dictionary<string, string> attrs, string area, string mode)
+        private static SignItem BuildItem(Database db, Transaction tr, BlockReference block, string blockName,
+            Dictionary<string, string> attrs, string area, string mode, string state)
         {
+            var record = AttributeMappingService.Capture(db, db.Filename, "Model", block, tr);
+            record.Mode = mode;
+            record.SignState = state;
             SignItem item = new SignItem
             {
-                ObjId = objId, // ★ 绑定实体
+                ObjId = block.ObjectId,
+                SourceRecord = record,
                 BlockName = blockName,
                 Mode = mode,
                 Area = area,
@@ -296,7 +379,7 @@ namespace XYDSignTool
             foreach (ObjectId attId in br.AttributeCollection)
             {
                 AttributeReference attRef = tr.GetObject(attId, OpenMode.ForRead) as AttributeReference;
-                if (attRef != null) dict[attRef.Tag] = attRef.TextString.Trim();
+                if (attRef != null) dict[attRef.Tag] = (attRef.TextString ?? "").Trim();
             }
             return dict;
         }

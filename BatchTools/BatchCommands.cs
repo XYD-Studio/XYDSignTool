@@ -139,6 +139,12 @@ namespace XYDSignTool
             string defaultCtb = availableStyles.Contains("acad.ctb") ? "acad.ctb" : (availableStyles.Count > 0 ? availableStyles[0] : "");
 
             PlotPreflightWindow pfw = new PlotPreflightWindow(availablePrinters, defaultPrinter, availableStyles, defaultCtb, requiredSizes);
+            pfw.ValidatePdfNames = () =>
+            {
+                foreach (var sheet in allBlocks)
+                    sheet.PdfFileName = BatchPlotSession.BuildPdfFileName(pfw.FormatPdfDrawingNumber(sheet.DrawNum), sheet.DrawTitle);
+                return DescribePdfNameConflicts(allBlocks);
+            };
             Application.ShowModalWindow(pfw);
             if (!pfw.IsConfirmed) { WriteBatchMessage("\n[拦截] 已取消批量打印任务。"); return; }
 
@@ -154,7 +160,7 @@ namespace XYDSignTool
 
             try
             {
-                WriteBatchMessage("\n====== 开始 CTB 临时副本批量打印（源 DWG 保持不变） ======");
+                WriteBatchMessage("\n====== 开始批量打印，使用所选 CTB ======");
                 BatchPlotSession.Start(allBlocks, defaultPrinter, defaultCtb, outDir, finalPaperMapping);
             }
             catch (System.Exception ex) { WriteBatchMessage("\n[打印失败] " + ex.Message); }
@@ -172,8 +178,15 @@ namespace XYDSignTool
 
             while (true)
             {
-                PromptKeywordOptions pkoMerge = new PromptKeywordOptions("\n是否添加其他图纸进行处理？ [选择本地DWG(D) / 提取其他已打开标签页(O) / 结束添加并下一步(N)] <N>:");
-                pkoMerge.Keywords.Add("D"); pkoMerge.Keywords.Add("O"); pkoMerge.Keywords.Add("N"); pkoMerge.Keywords.Default = "N";
+                var pkoMerge = new PromptKeywordOptions("\n是否添加其他图纸进行处理？")
+                {
+                    AllowNone = true,
+                    AppendKeywordsToMessage = true
+                };
+                pkoMerge.Keywords.Add("D", "D", "选择本地DWG(D)");
+                pkoMerge.Keywords.Add("O", "O", "提取其他已打开标签页(O)");
+                pkoMerge.Keywords.Add("N", "N", "结束添加并下一步(N)");
+                pkoMerge.Keywords.Default = "N";
 
                 PromptResult prMerge = ed.GetKeywords(pkoMerge);
                 if (prMerge.Status != PromptStatus.OK || prMerge.StringResult == "N") break;
@@ -258,32 +271,30 @@ namespace XYDSignTool
             return string.IsNullOrEmpty(normalized) ? size.Trim() : normalized;
         }
 
+        private string DescribePdfNameConflicts(List<TitleBlockModel> sheets)
+        {
+            var conflicts = sheets.GroupBy(sheet => sheet.PdfFileName, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1).ToList();
+            if (conflicts.Count == 0) return null;
+
+            var lines = new List<string> { "最终 PDF 文件名冲突，请调整图号或图名后重新打印。" };
+            foreach (var group in conflicts)
+            {
+                lines.Add(group.Key);
+                lines.AddRange(group.Select(sheet => "  - " + DescribeBlock(sheet)));
+            }
+            return string.Join("\n", lines);
+        }
+
         private bool ValidateBatchPrintBlocks(List<TitleBlockModel> blocks)
         {
             List<string> errors = new List<string>();
-
-            var duplicateGroups = blocks
-                .GroupBy(b => (SafeStr(b.DrawNum).Trim() + "\u001F" + SafeStr(b.DrawTitle).Trim()), StringComparer.OrdinalIgnoreCase)
-                .Where(g => g.Count() > 1)
-                .ToList();
-
-            if (duplicateGroups.Count > 0)
-            {
-                errors.Add("发现 PDF 文件名冲突：以下图纸的“图号 + 图纸名称”完全相同，请先修改后再批量打印。");
-                foreach (var group in duplicateGroups)
-                {
-                    foreach (var b in group)
-                    {
-                        errors.Add($"  - {DescribeBlock(b)}");
-                    }
-                }
-            }
 
             var missingPageSize = blocks.Where(b => string.IsNullOrWhiteSpace(b.PageSize)).ToList();
             if (missingPageSize.Count > 0)
             {
                 if (errors.Count > 0) errors.Add("");
-                errors.Add("发现图框 PAGESIZE / 图幅属性为空，请先补齐后再批量打印。");
+                errors.Add("发现图框图幅为空，请检查图幅设置后再批量打印。");
                 foreach (var b in missingPageSize)
                 {
                     errors.Add($"  - {DescribeBlock(b)}");
@@ -760,7 +771,11 @@ namespace XYDSignTool
                     }
                 }
 
-                table.GenerateLayout(); btr.AppendEntity(table); tr.AddNewlyCreatedDBObject(table, true); tr.Commit();
+                table.GenerateLayout();
+                btr.AppendEntity(table);
+                tr.AddNewlyCreatedDBObject(table, true);
+                CadTableGenerator.ApplyBreakDefaults(table);
+                tr.Commit();
             }
         }
     }

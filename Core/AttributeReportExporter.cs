@@ -107,7 +107,12 @@ namespace XYDSignTool
                     else for (int c = 0; c < columns.Count; c++) table.Cells[r + 2, c].TextString = entries[r].Item1.Value(columns[c].Id);
                 }
                 for (int r = 0; r < table.Rows.Count; r++) for (int c = 0; c < columns.Count; c++) { table.Cells[r, c].TextHeight = standard ? 250 : 2.5; table.Cells[r, c].Alignment = CellAlignment.MiddleCenter; }
-                table.GenerateLayout(); var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForWrite); space.AppendEntity(table); tr.AddNewlyCreatedDBObject(table, true); tr.Commit();
+                table.GenerateLayout();
+                var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForWrite);
+                space.AppendEntity(table);
+                tr.AddNewlyCreatedDBObject(table, true);
+                if (standard) CadTableGenerator.ApplyBreakDefaults(table);
+                tr.Commit();
             }
         }
     }

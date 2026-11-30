@@ -106,7 +106,10 @@
   <ItemGroup>
     <Compile Include="BatchTools\BatchCommands.cs" />
     <Compile Include="BatchTools\BatchOleImageEmbedCommands.cs" />
+    <Compile Include="BatchTools\NativeBatchImageEmbed.cs" />
     <Compile Include="BatchTools\DirectoryEditorWindow.cs" />
+    <Compile Include="BatchTools\DrawingNumberAffixFields.cs" />
+    <Compile Include="BatchTools\TitleFrameLibrary.cs" />
     <Compile Include="BatchTools\DocSelectorWindow.cs" />
     <Compile Include="BatchTools\NativePlotEngine.cs" />
     <Compile Include="BatchTools\PlotPaperSizeInjector.cs" />
@@ -148,6 +151,7 @@
     <Compile Include="Core\AttributeReportExporter.cs" />
     <Compile Include="Core\AttributeSourceWindow.cs" />
     <Compile Include="Core\AttributeCenterWindow.cs" />
+    <Compile Include="Core\AttributeCenterRowOrder.cs" />
     <Compile Include="Core\AttributeCenterCommands.cs" />
     <Compile Include="SignCalculate\StandardSignAdapter.cs" />
     <Compile Include="StatTools\LineToPolylineCommands.cs" />
@@ -161,6 +165,7 @@
     <Compile Include="SignCalculate\SignEditorWindow.cs" />
     <Compile Include="SignCalculate\SignExtractor.cs" />
     <Compile Include="SignCalculate\SignItem.cs" />
+    <Compile Include="SignCalculate\SignSortOrder.cs" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Resources\icon_calc.png" />
@@ -181,7 +186,7 @@
     <Content Include="PMPFiles\README.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Lisp\*.lsp">
+    <Content Include="Lisp\*.lsp" Exclude="Lisp\XYD_BATCHOLE.lsp;Lisp\BatchOLE_V3.1批量导入图片.lsp">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

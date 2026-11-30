@@ -10,6 +10,14 @@ namespace XYDSignTool
     /// </summary>
     public static class CadTableGenerator
     {
+        internal static void ApplyBreakDefaults(Table table)
+        {
+            table.BreakFlowDirection = TableBreakFlowDirection.Right;
+            table.BreakOptions = TableBreakOptions.EnableBreaking | TableBreakOptions.RepeatTopLabels |
+                TableBreakOptions.AllowManualPositions | TableBreakOptions.AllowManualHeights;
+            table.BreakEnabled = true;
+        }
+
         public static void CreateTable(Database db, Point3d pt, List<SignItem> data, bool includeThickness)
         {
             using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -99,6 +107,7 @@ namespace XYDSignTool
                 table.GenerateLayout();
                 btr.AppendEntity(table);
                 tr.AddNewlyCreatedDBObject(table, true);
+                ApplyBreakDefaults(table);
                 tr.Commit();
             }
         }

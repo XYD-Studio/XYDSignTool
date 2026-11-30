@@ -239,7 +239,8 @@ namespace XYDSignTool
             Dictionary<string, string> updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             AddAliases(updates, rule.DrawNumTags, item.DrawNum);
             AddAliases(updates, rule.DrawTitleTags, item.DrawTitle);
-            AddAliases(updates, rule.PageSizeTags, item.PageSize);
+            if (!TitleFrameLibrary.IsNativeFrame(effectiveName))
+                AddAliases(updates, rule.PageSizeTags, item.PageSize);
             AddAliases(updates, rule.DrawScaleTags, item.DrawScale);
             AddAliases(updates, rule.VersionTags, item.Version);
             AddAliases(updates, rule.DateTags, item.Date);

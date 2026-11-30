@@ -221,9 +221,16 @@ namespace XYDSignTool.Tests
                 Record("CTB discovery works and STB direct printing is rejected", () => {
                     using (var db = new Database(false, true)) { db.ReadDwgFile(files[1], FileShare.Read, true, ""); Check(!NativePlotEngine.PlotToPdf(db, list[1], Path.Combine(Output, "rejected.pdf"), printer, paper, style), "STB rejected without conversion"); }
                 });
+                var unmapped = BatchPlotSession.CopySheet(list[0]);
+                unmapped.SourceHandle = "UNMAPPED_PAGE_FIXTURE";
+                unmapped.PageSize = "UNMAPPED_MEDIA";
+                unmapped.DrawNum = "UNMAPPED_PAGE";
+                list.Insert(0, unmapped);
+
                 BatchPlotSession.Start(list, printer, style, Output, new Dictionary<string, string> { { "A4", paper } }, result => {
-                    Record("native CTB / STB batch, same basename, conversion, cleanup and source preservation", () => {
-                        Check(!result.Cancelled && result.Printed == 2 && result.Failures.Count == 0, "batch result: " + result.Printed + "; " + string.Join(";", result.Failures));
+                    Record("native CTB / STB batch continues after one sheet fails and preserves the source", () => {
+                        Check(!result.Cancelled && result.Printed == 2 && result.Failures.Count == 1 &&
+                            result.Failures[0].Contains("UNMAPPED_PAGE"), "batch result: " + result.Printed + "; " + string.Join(";", result.Failures));
                         foreach (string file in files) Check(Hash(file) == hashes[file], "source hash unchanged");
                         Check(Application.DocumentManager.MdiActiveDocument == origin, "active document restored");
                         Check(!Application.DocumentManager.Cast<Autodesk.AutoCAD.ApplicationServices.Document>().Any(d => d.Name.IndexOf("XYDPlot_", StringComparison.OrdinalIgnoreCase) >= 0), "scratch documents closed");

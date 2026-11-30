@@ -62,7 +62,7 @@
     <Content Include="PMPFiles\README.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Lisp\*.lsp">
+    <Content Include="Lisp\*.lsp" Exclude="Lisp\XYD_BATCHOLE.lsp;Lisp\BatchOLE_V3.1批量导入图片.lsp">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

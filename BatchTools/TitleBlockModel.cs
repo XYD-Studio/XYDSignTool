@@ -14,6 +14,8 @@ namespace XYDSignTool
         public bool IsModelSpace { get; set; }
         public string SourceFilePath { get; set; }
         public string SourceHandle { get; set; }
+        internal string PdfFileName { get; set; }
+        public bool PageSizeFromDynamicBlock { get; internal set; }
         public bool IsExternalSource { get; set; }
         public bool IsImportedSource { get; set; }
 
@@ -57,6 +59,9 @@ namespace XYDSignTool
 
         public Point3d MinPt { get; set; }
         public Point3d MaxPt { get; set; }
+        internal Point3d[] PlotCorners { get; set; }
+        internal double FrameRotation { get; set; }
+        internal Vector3d FrameNormal { get; set; }
 
         public event PropertyChangedEventHandler PropertyChanged;
         protected void OnPropertyChanged(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

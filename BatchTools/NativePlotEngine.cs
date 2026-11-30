@@ -9,6 +9,7 @@ using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.PlottingServices;
 using Application = Autodesk.AutoCAD.ApplicationServices.Core.Application;
+using RXObject = Autodesk.AutoCAD.Runtime.RXObject;
 
 namespace XYDSignTool
 {
@@ -19,6 +20,42 @@ namespace XYDSignTool
             public string CurrentLayout { get; set; }
             public object TileMode { get; set; }
             public object CvPort { get; set; }
+            public Editor Editor { get; set; }
+            public ViewTableRecord OriginalView { get; set; }
+            public ViewTableRecord PlotViewportView { get; set; }
+        }
+
+        internal sealed class BatchSettings
+        {
+            private readonly List<MediaInfo> _media;
+            private readonly Dictionary<string, string> _resolvedMedia =
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            internal string Printer { get; }
+            internal string StyleSheet { get; }
+
+            internal BatchSettings(string printer, string styleSheet)
+            {
+                if (ResolveColorPlotStyle(styleSheet) == null)
+                    throw new InvalidOperationException("找不到选定的 CTB：" + styleSheet);
+                Printer = printer;
+                StyleSheet = Path.GetFileName(styleSheet);
+                _media = LoadMediaInfoList(printer);
+            }
+
+            internal string ResolveMedia(string name)
+            {
+                if (string.IsNullOrWhiteSpace(name)) return null;
+                if (!_resolvedMedia.TryGetValue(name, out string resolved))
+                {
+                    var match = _media.FirstOrDefault(media => EqualsIgnoreCase(media.CanonicalName, name))
+                        ?? _media.FirstOrDefault(media => EqualsIgnoreCase(media.LocalName, name))
+                        ?? _media.FirstOrDefault(media => ContainsIgnoreCase(media.CanonicalName, name) || ContainsIgnoreCase(media.LocalName, name));
+                    resolved = match?.CanonicalName;
+                    _resolvedMedia.Add(name, resolved);
+                }
+                return resolved;
+            }
         }
 
         public static List<string> GetAvailablePrinters()
@@ -84,23 +121,24 @@ namespace XYDSignTool
 
         public static List<MediaInfo> GetMediaInfoList(string printerName)
         {
-            List<MediaInfo> list = new List<MediaInfo>();
             RefreshPlotConfigurationList();
+            try { return LoadMediaInfoList(printerName); }
+            catch { return new List<MediaInfo>(); }
+        }
+
+        private static List<MediaInfo> LoadMediaInfoList(string printerName)
+        {
+            var list = new List<MediaInfo>();
             using (PlotSettings ps = new PlotSettings(true))
             {
                 PlotSettingsValidator psv = PlotSettingsValidator.Current;
-                try
+                psv.SetPlotConfigurationName(ps, printerName, null);
+                psv.RefreshLists(ps);
+                foreach (string canonName in psv.GetCanonicalMediaNameList(ps))
                 {
-                    psv.SetPlotConfigurationName(ps, printerName, null);
-                    psv.RefreshLists(ps);
-                    var mediaList = psv.GetCanonicalMediaNameList(ps);
-                    foreach (string canonName in mediaList)
-                    {
-                        string localName = psv.GetLocaleMediaName(ps, canonName);
-                        list.Add(new MediaInfo { CanonicalName = canonName, LocalName = localName });
-                    }
+                    string localName = psv.GetLocaleMediaName(ps, canonName);
+                    list.Add(new MediaInfo { CanonicalName = canonName, LocalName = localName });
                 }
-                catch { }
             }
             return list;
         }
@@ -180,22 +218,35 @@ namespace XYDSignTool
 
         public static bool PlotToPdf(Database db, TitleBlockModel block, string outputPath, string printerName, string canonicalMediaName, string styleSheet)
         {
-            if (!db.PlotStyleMode || ResolveColorPlotStyle(styleSheet) == null)
+            try
             {
-                WriteMessage("\n[打印拦截] 需要颜色相关 CTB 模式及有效 CTB 文件，未输出 PDF。样式：" + styleSheet);
+                if (!db.PlotStyleMode) throw new InvalidOperationException("需要颜色相关 CTB 模式。");
+                return PlotToPdf(db, block, outputPath, new BatchSettings(printerName, styleSheet), canonicalMediaName);
+            }
+            catch (System.Exception ex)
+            {
+                WriteMessage("\n[打印拦截] " + ex.Message);
+                return false;
+            }
+        }
+
+        internal static bool PlotToPdf(Database db, TitleBlockModel block, string outputPath, BatchSettings settings, string requestedMedia)
+        {
+            string printerName = settings.Printer;
+            string styleSheet = settings.StyleSheet;
+            string canonicalMediaName = settings.ResolveMedia(requestedMedia);
+            if (string.IsNullOrEmpty(canonicalMediaName))
+            {
+                WriteMessage($"\n[打印拦截] 当前打印设备找不到纸张[{requestedMedia}]。");
                 return false;
             }
             bool success = false;
-            PlotContextState plotContextState = null;
+            var plotContextState = new PlotContextState();
             Dictionary<string, object> oldSystemVariables = CaptureSystemVariables("BACKGROUNDPLOT", "OLEHIDE", "OLEQUALITY", "OLESTARTUP", "IMAGEQUALITY");
             try
             {
                 ApplyOlePlotSystemVariables();
-                plotContextState = ActivatePlotContext(block);
-
-                Extents2d plotWindow;
-                string windowError;
-                if (!TryBuildPlotWindow(block, out plotWindow, out windowError))
+                if (!TryPreparePlotView(db, block, plotContextState, out var plotWindow, out var windowError))
                 {
                     WriteMessage($"\n[打印拦截] {windowError}");
                     return false;
@@ -218,66 +269,61 @@ namespace XYDSignTool
                         return false;
                     }
 
-                    int preparedOleCount = PrepareOleFramesForPlot(tr, db);
-                    int preparedRasterCount = PrepareRasterImagesForPlot(tr, db);
-                    if (preparedOleCount > 0 || preparedRasterCount > 0)
+                    using (var ps = new PlotSettings(layout.ModelType))
+                    using (var pi = new PlotInfo())
+                    using (var piv = new PlotInfoValidator())
                     {
-                        WriteMessage($"\n[打印调试] 已准备 OLE 对象 {preparedOleCount} 个，嵌入图片 {preparedRasterCount} 个。");
-                    }
+                        pi.Layout = layoutId;
+                        PlotSettingsValidator psv = PlotSettingsValidator.Current;
 
-                    PlotInfo pi = new PlotInfo();
-                    pi.Layout = layoutId;
-
-                    PlotSettings ps = new PlotSettings(layout.ModelType);
-                    PlotSettingsValidator psv = PlotSettingsValidator.Current;
-
-                    string configError;
-                    if (!TryConfigurePlotSettings(psv, ps, layout, plotWindow, printerName, canonicalMediaName, styleSheet, out configError))
-                    {
-                        WriteMessage($"\n[底层异常] 打印核心配置失败: {configError}");
-                        WriteMessage($"\n[打印调试] 布局={block.LayoutName}, 空间={(block.IsModelSpace ? "Model" : "Paper")}, 窗口={FormatWindow(plotWindow)}, 设备={printerName}, 纸张={canonicalMediaName}, 样式={styleSheet}");
-                        return false;
-                    }
-
-                    pi.OverrideSettings = ps;
-                    PlotInfoValidator piv = new PlotInfoValidator();
-                    piv.MediaMatchingPolicy = MatchingPolicy.MatchEnabled;
-
-                    try
-                    {
-                        piv.Validate(pi);
-                        if (!pi.ValidatedSettings.PlotPlotStyles || !EqualsIgnoreCase(Path.GetFileName(pi.ValidatedSettings.CurrentStyleSheet), Path.GetFileName(styleSheet)))
-                            throw new InvalidOperationException("选定的 CTB 未在最终打印设置中生效。");
-                    }
-                    catch (System.Exception ex)
-                    {
-                        WriteMessage($"\n[底层异常] 打印参数验证失败: {ex.Message}");
-                        return false;
-                    }
-
-                    if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
-                    {
-                        WriteMessage("\n[打印拦截] AutoCAD 当前已有打印任务正在运行，请稍后重试。");
-                        return false;
-                    }
-
-                    try
-                    {
-                        using (PlotEngine pe = PlotFactory.CreatePublishEngine())
+                        string configError;
+                        if (!TryConfigurePlotSettings(psv, ps, layout, plotWindow, printerName, canonicalMediaName, styleSheet, out configError))
                         {
-                            pe.BeginPlot(null, null);
-                            pe.BeginDocument(pi, block.DrawTitle, null, 1, true, outputPath);
-                            PlotPageInfo ppi = new PlotPageInfo();
-                            pe.BeginPage(ppi, pi, true, null);
-                            pe.BeginGenerateGraphics(null);
-                            pe.EndGenerateGraphics(null);
-                            pe.EndPage(null);
-                            pe.EndDocument(null);
-                            pe.EndPlot(null);
+                            WriteMessage($"\n[底层异常] 打印核心配置失败: {configError}");
+                            WriteMessage($"\n[打印调试] 布局={block.LayoutName}, 空间={(block.IsModelSpace ? "Model" : "Paper")}, 窗口={FormatWindow(plotWindow)}, 设备={printerName}, 纸张={canonicalMediaName}, 样式={styleSheet}");
+                            return false;
+                        }
+
+                        pi.OverrideSettings = ps;
+                        piv.MediaMatchingPolicy = MatchingPolicy.MatchEnabled;
+
+                        try
+                        {
+                            piv.Validate(pi);
+                            var validated = pi.ValidatedSettings;
+                            if (!validated.PlotPlotStyles || !EqualsIgnoreCase(Path.GetFileName(validated.CurrentStyleSheet), Path.GetFileName(styleSheet)))
+                                throw new InvalidOperationException("选定的 CTB 未在最终打印设置中生效。");
+                        }
+                        catch (System.Exception ex)
+                        {
+                            WriteMessage($"\n[底层异常] 打印参数验证失败: {ex.Message}");
+                            return false;
+                        }
+
+                        if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
+                        {
+                            WriteMessage("\n[打印拦截] AutoCAD 当前已有打印任务正在运行，请稍后重试。");
+                            return false;
+                        }
+
+                        try
+                        {
+                            using (var ppi = new PlotPageInfo())
+                            using (PlotEngine pe = PlotFactory.CreatePublishEngine())
+                            {
+                                pe.BeginPlot(null, null);
+                                pe.BeginDocument(pi, block.DrawTitle, null, 1, true, outputPath);
+                                pe.BeginPage(ppi, pi, true, null);
+                                pe.BeginGenerateGraphics(null);
+                                pe.EndGenerateGraphics(null);
+                                pe.EndPage(null);
+                                pe.EndDocument(null);
+                                pe.EndPlot(null);
+                            }
                             success = true;
                         }
+                        catch (System.Exception ex) { WriteMessage($"\n[出图异常] 驱动打印失败: {ex.Message}"); }
                     }
-                    catch (System.Exception ex) { WriteMessage($"\n[出图异常] 驱动打印失败: {ex.Message}"); }
 
                     tr.Commit();
                 }
@@ -302,17 +348,8 @@ namespace XYDSignTool
             }
 
             if (!TryPlotStep($"绑定打印设备[{printerName}]", () => psv.SetPlotConfigurationName(ps, printerName, null), out error)) return false;
-            if (!TryPlotStep("刷新打印设备纸张列表", () => psv.RefreshLists(ps), out error)) return false;
             if (!TryPlotStep("设置纸张单位为毫米", () => psv.SetPlotPaperUnits(ps, PlotPaperUnit.Millimeters), out error)) return false;
-
-            string resolvedMedia = ResolveCanonicalMediaName(psv, ps, canonicalMediaName);
-            if (string.IsNullOrEmpty(resolvedMedia))
-            {
-                error = $"当前打印设备找不到纸张[{canonicalMediaName}]";
-                return false;
-            }
-
-            if (!TryPlotStep($"设置纸张[{resolvedMedia}]", () => psv.SetCanonicalMediaName(ps, resolvedMedia), out error)) return false;
+            if (!TryPlotStep($"设置纸张[{canonicalMediaName}]", () => psv.SetCanonicalMediaName(ps, canonicalMediaName), out error)) return false;
             if (!TryPlotStep("应用窗口打印范围", () => SetWindowPlotArea(psv, ps, plotWindow), out error)) return false;
             if (!TryPlotStep("设置自动旋转方向", () => psv.SetPlotRotation(ps, ChooseRotation(plotWindow, ps.PlotPaperSize)), out error)) return false;
             if (!TryPlotStep("设置布满图纸并居中", () => ApplyFitToPaperAndCenter(psv, ps), out error)) return false;
@@ -331,6 +368,23 @@ namespace XYDSignTool
             return true;
         }
 
+        internal static void PrepareSnapshotImages(Database db)
+        {
+            var saved = CaptureSystemVariables("OLEHIDE", "OLEQUALITY", "OLESTARTUP", "IMAGEQUALITY");
+            try
+            {
+                SetImagePlotSystemVariables();
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    PrepareImagesForPlot(tr, db, out int oleCount, out int rasterCount);
+                    if (oleCount > 0 || rasterCount > 0)
+                        WriteMessage($"\n[打印调试] 已准备 OLE 对象 {oleCount} 个，栅格图片 {rasterCount} 个。");
+                    tr.Commit();
+                }
+            }
+            finally { RestoreSystemVariables(saved); }
+        }
+
         private static void ApplyOleFriendlyPlotSettings(PlotSettings ps)
         {
             try { ps.PlotHidden = false; } catch { }
@@ -340,14 +394,17 @@ namespace XYDSignTool
             try { ps.ShadePlotCustomDpi = 600; } catch { }
         }
 
-        private static int PrepareOleFramesForPlot(Transaction tr, Database db)
+        private static void PrepareImagesForPlot(Transaction tr, Database db, out int oleCount, out int rasterCount)
         {
-            int count = 0;
-            if (tr == null || db == null || db.BlockTableId.IsNull) return count;
+            oleCount = 0;
+            rasterCount = 0;
+            if (db.BlockTableId.IsNull) return;
 
             BlockTable blockTable = tr.GetObject(db.BlockTableId, OpenMode.ForRead, false) as BlockTable;
-            if (blockTable == null) return count;
+            if (blockTable == null) return;
 
+            var oleClass = RXObject.GetClass(typeof(Ole2Frame));
+            var rasterClass = RXObject.GetClass(typeof(RasterImage));
             foreach (ObjectId btrId in blockTable)
             {
                 BlockTableRecord btr = tr.GetObject(btrId, OpenMode.ForRead, false) as BlockTableRecord;
@@ -357,66 +414,40 @@ namespace XYDSignTool
                 {
                     try
                     {
-                        Ole2Frame ole = tr.GetObject(id, OpenMode.ForWrite, false) as Ole2Frame;
-                        if (ole == null) continue;
-
-                        try { ole.Visible = true; } catch { }
-                        try { ole.OutputQuality = 2; } catch { }
-                        try { ole.AutoOutputQuality = 2; } catch { }
-                        try { ole.RecordGraphicsModified(true); } catch { }
-                        try { ole.Draw(); } catch { }
-                        count++;
-                    }
-                    catch { }
-                }
-            }
-
-            return count;
-        }
-
-        private static int PrepareRasterImagesForPlot(Transaction tr, Database db)
-        {
-            int count = 0;
-            if (tr == null || db == null || db.BlockTableId.IsNull) return count;
-
-            BlockTable blockTable = tr.GetObject(db.BlockTableId, OpenMode.ForRead, false) as BlockTable;
-            if (blockTable == null) return count;
-
-            foreach (ObjectId btrId in blockTable)
-            {
-                BlockTableRecord btr = tr.GetObject(btrId, OpenMode.ForRead, false) as BlockTableRecord;
-                if (btr == null) continue;
-
-                foreach (ObjectId id in btr)
-                {
-                    try
-                    {
-                        RasterImage rasterImage = tr.GetObject(id, OpenMode.ForWrite, false) as RasterImage;
-                        if (rasterImage == null) continue;
-
-                        rasterImage.ShowImage = true;
-                        rasterImage.DisplayOptions = ImageDisplayOptions.Show;
-                        try { rasterImage.RecordGraphicsModified(true); } catch { }
-                        try { rasterImage.Draw(); } catch { }
-
-                        if (!rasterImage.ImageDefId.IsNull)
+                        var objectClass = id.ObjectClass;
+                        if (oleClass != null && objectClass.IsDerivedFrom(oleClass))
                         {
-                            RasterImageDef imageDef = tr.GetObject(rasterImage.ImageDefId, OpenMode.ForWrite, false) as RasterImageDef;
-                            if (imageDef != null)
-                            {
-                                try { if (!imageDef.IsLoaded) imageDef.Load(); } catch { }
-                                try { imageDef.ImageModified = true; } catch { }
-                                try { imageDef.UpdateEntities(); } catch { }
-                            }
+                            var ole = (Ole2Frame)tr.GetObject(id, OpenMode.ForWrite, false);
+                            try { ole.Visible = true; } catch { }
+                            try { ole.OutputQuality = 2; } catch { }
+                            try { ole.AutoOutputQuality = 2; } catch { }
+                            try { ole.RecordGraphicsModified(true); } catch { }
+                            try { ole.Draw(); } catch { }
+                            oleCount++;
                         }
-
-                        count++;
+                        else if (rasterClass != null && objectClass.IsDerivedFrom(rasterClass))
+                        {
+                            var rasterImage = (RasterImage)tr.GetObject(id, OpenMode.ForWrite, false);
+                            rasterImage.ShowImage = true;
+                            if (!rasterImage.ImageDefId.IsNull &&
+                                tr.GetObject(rasterImage.ImageDefId, OpenMode.ForRead, false) is RasterImageDef imageDef &&
+                                !imageDef.IsLoaded)
+                            {
+                                try
+                                {
+                                    imageDef.UpgradeOpen();
+                                    imageDef.Load();
+                                }
+                                catch { }
+                            }
+                            try { rasterImage.RecordGraphicsModified(true); } catch { }
+                            try { rasterImage.Draw(); } catch { }
+                            rasterCount++;
+                        }
                     }
                     catch { }
                 }
             }
-
-            return count;
         }
 
         private static Dictionary<string, object> CaptureSystemVariables(params string[] names)
@@ -433,6 +464,11 @@ namespace XYDSignTool
         private static void ApplyOlePlotSystemVariables()
         {
             TrySetSystemVariable("BACKGROUNDPLOT", 0);
+            SetImagePlotSystemVariables();
+        }
+
+        private static void SetImagePlotSystemVariables()
+        {
             TrySetSystemVariable("OLEHIDE", 0);
             TrySetSystemVariable("OLEQUALITY", 2);
             TrySetSystemVariable("OLESTARTUP", 1);
@@ -450,7 +486,13 @@ namespace XYDSignTool
 
         private static void TrySetSystemVariable(string name, object value)
         {
-            try { Application.SetSystemVariable(name, value); } catch { }
+            try
+            {
+                var currentValue = Application.GetSystemVariable(name);
+                if (!Equals(currentValue, value) && Convert.ToInt32(currentValue) != Convert.ToInt32(value))
+                    Application.SetSystemVariable(name, value);
+            }
+            catch { }
         }
 
         private static bool TryGetSystemVariable(string name, out object value)
@@ -467,76 +509,34 @@ namespace XYDSignTool
             }
         }
 
-        private static PlotContextState ActivatePlotContext(TitleBlockModel block)
-        {
-            PlotContextState state = new PlotContextState();
-            TryGetSystemVariable("TILEMODE", out object tileMode);
-            TryGetSystemVariable("CVPORT", out object cvPort);
-            state.TileMode = tileMode;
-            state.CvPort = cvPort;
-
-            try { state.CurrentLayout = LayoutManager.Current.CurrentLayout; } catch { }
-
-            if (block != null && block.IsModelSpace)
-            {
-                TrySetSystemVariable("TILEMODE", 1);
-                try { LayoutManager.Current.CurrentLayout = "Model"; } catch { }
-                SetModelTopView();
-            }
-            else if (block != null)
-            {
-                TrySetSystemVariable("TILEMODE", 0);
-                try { LayoutManager.Current.CurrentLayout = block.LayoutName; } catch { }
-                TrySetSystemVariable("CVPORT", 1);
-            }
-
-            return state;
-        }
-
         private static void RestorePlotContext(PlotContextState state)
         {
-            if (state == null) return;
-
             try
             {
-                int tileMode = Convert.ToInt32(state.TileMode);
-                if (tileMode == 0)
-                {
-                    TrySetSystemVariable("TILEMODE", 0);
-                    if (!string.IsNullOrWhiteSpace(state.CurrentLayout))
-                    {
-                        try { LayoutManager.Current.CurrentLayout = state.CurrentLayout; } catch { }
-                    }
-                    if (state.CvPort != null) TrySetSystemVariable("CVPORT", state.CvPort);
-                }
-                else
-                {
-                    TrySetSystemVariable("TILEMODE", 1);
-                }
+                if (state.PlotViewportView != null) state.Editor.SetCurrentView(state.PlotViewportView);
             }
-            catch
+            catch (System.Exception ex) { WriteMessage("\n[打印警告] 恢复出图视口失败：" + ex.Message); }
+            finally { state.PlotViewportView?.Dispose(); }
+
+            try
             {
                 if (state.TileMode != null) TrySetSystemVariable("TILEMODE", state.TileMode);
+                if (!string.IsNullOrWhiteSpace(state.CurrentLayout) &&
+                    !EqualsIgnoreCase(LayoutManager.Current.CurrentLayout, state.CurrentLayout))
+                    LayoutManager.Current.CurrentLayout = state.CurrentLayout;
+                if (state.TileMode != null && Convert.ToInt32(state.TileMode) == 0 && state.CvPort != null &&
+                    Convert.ToInt32(state.CvPort) > 1 && Convert.ToInt32(Application.GetSystemVariable("CVPORT")) == 1)
+                    state.Editor.SwitchToModelSpace();
                 if (state.CvPort != null) TrySetSystemVariable("CVPORT", state.CvPort);
             }
-        }
+            catch (System.Exception ex) { WriteMessage("\n[打印警告] 恢复布局失败：" + ex.Message); }
 
-        private static void SetModelTopView()
-        {
             try
             {
-                var doc = Application.DocumentManager.MdiActiveDocument;
-                if (doc == null || doc.Editor == null) return;
-
-                using (ViewTableRecord view = doc.Editor.GetCurrentView())
-                {
-                    view.ViewDirection = Vector3d.ZAxis;
-                    view.Target = Point3d.Origin;
-                    view.ViewTwist = 0.0;
-                    doc.Editor.SetCurrentView(view);
-                }
+                if (state.OriginalView != null) state.Editor.SetCurrentView(state.OriginalView);
             }
-            catch { }
+            catch (System.Exception ex) { WriteMessage("\n[打印警告] 恢复原视图失败：" + ex.Message); }
+            finally { state.OriginalView?.Dispose(); }
         }
 
         private static void ApplyFitToPaperAndCenter(PlotSettingsValidator psv, PlotSettings ps)
@@ -582,125 +582,109 @@ namespace XYDSignTool
             }
         }
 
-        private static string ResolveCanonicalMediaName(PlotSettingsValidator psv, PlotSettings ps, string requestedMedia)
-        {
-            if (string.IsNullOrWhiteSpace(requestedMedia)) return null;
-
-            var mediaList = psv.GetCanonicalMediaNameList(ps);
-            foreach (string media in mediaList)
-            {
-                if (media.Equals(requestedMedia, StringComparison.OrdinalIgnoreCase)) return media;
-            }
-
-            foreach (string media in mediaList)
-            {
-                string localName = "";
-                try { localName = psv.GetLocaleMediaName(ps, media); } catch { }
-                if (localName.Equals(requestedMedia, StringComparison.OrdinalIgnoreCase)) return media;
-            }
-
-            foreach (string media in mediaList)
-            {
-                string localName = "";
-                try { localName = psv.GetLocaleMediaName(ps, media); } catch { }
-                if (media.IndexOf(requestedMedia, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    localName.IndexOf(requestedMedia, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return media;
-                }
-            }
-
-            return null;
-        }
-
-        private static bool TryBuildPlotWindow(TitleBlockModel block, out Extents2d window, out string error)
+        private static bool TryPreparePlotView(Database db, TitleBlockModel block, PlotContextState state,
+            out Extents2d window, out string error)
         {
             window = new Extents2d();
+            if (block == null || string.IsNullOrWhiteSpace(block.LayoutName))
+            {
+                error = "图框或其所属布局为空。";
+                return false;
+            }
+
             error = null;
-
-            if (block == null)
-            {
-                error = "图框数据为空。";
-                return false;
-            }
-
-            double minX = Math.Min(block.MinPt.X, block.MaxPt.X);
-            double minY = Math.Min(block.MinPt.Y, block.MaxPt.Y);
-            double maxX = Math.Max(block.MinPt.X, block.MaxPt.X);
-            double maxY = Math.Max(block.MinPt.Y, block.MaxPt.Y);
-
-            if (!IsFinite(minX) || !IsFinite(minY) || !IsFinite(maxX) || !IsFinite(maxY))
-            {
-                error = $"{block.DrawNum} {block.DrawTitle} 的图框坐标包含非法数值。";
-                return false;
-            }
-
-            double width = maxX - minX;
-            double height = maxY - minY;
-            if (width < 1.0 || height < 1.0)
-            {
-                error = $"{block.DrawNum} {block.DrawTitle} 的图框范围过小，无法打印。";
-                return false;
-            }
-
-            if (block.IsModelSpace && TryBuildModelSpaceDcsWindow(minX, minY, maxX, maxY, out window))
-            {
-                return true;
-            }
-
-            window = new Extents2d(minX, minY, maxX, maxY);
-            return true;
-        }
-
-        private static bool TryBuildModelSpaceDcsWindow(double minX, double minY, double maxX, double maxY, out Extents2d window)
-        {
-            window = new Extents2d();
-
             try
             {
                 var doc = Application.DocumentManager.MdiActiveDocument;
-                if (doc == null || doc.Editor == null) return false;
+                if (doc == null || doc.Database != db)
+                    throw new InvalidOperationException("打印图纸必须是当前活动文档。");
+                state.Editor = doc.Editor;
+                state.CurrentLayout = LayoutManager.Current.CurrentLayout;
+                TryGetSystemVariable("TILEMODE", out object tileMode);
+                TryGetSystemVariable("CVPORT", out object cvPort);
+                state.TileMode = tileMode;
+                state.CvPort = cvPort;
+                state.OriginalView = doc.Editor.GetCurrentView();
 
-                using (ViewTableRecord view = doc.Editor.GetCurrentView())
+                bool changedLayout = !EqualsIgnoreCase(state.CurrentLayout, block.LayoutName);
+                if (changedLayout)
+                    LayoutManager.Current.CurrentLayout = block.LayoutName;
+                bool switchedToPaperSpace = !block.IsModelSpace && Convert.ToInt32(Application.GetSystemVariable("CVPORT")) != 1;
+                if (switchedToPaperSpace)
+                    doc.Editor.SwitchToPaperSpace();
+                if (changedLayout || switchedToPaperSpace)
+                    state.PlotViewportView = doc.Editor.GetCurrentView();
+
+                Point3d[] corners = block.PlotCorners;
+                bool hasFrame = corners != null;
+                if (!hasFrame)
                 {
-                    Matrix3d wcsToDcs = Matrix3d.PlaneToWorld(view.ViewDirection);
-                    wcsToDcs = Matrix3d.Displacement(view.Target - Point3d.Origin) * wcsToDcs;
-                    wcsToDcs = Matrix3d.Rotation(-view.ViewTwist, view.ViewDirection, view.Target) * wcsToDcs;
-                    wcsToDcs = wcsToDcs.Inverse();
-
-                    Point3d[] points =
+                    var min = block.MinPt;
+                    var max = block.MaxPt;
+                    corners = new[]
                     {
-                        new Point3d(minX, minY, 0.0),
-                        new Point3d(maxX, minY, 0.0),
-                        new Point3d(maxX, maxY, 0.0),
-                        new Point3d(minX, maxY, 0.0)
+                        min, new Point3d(max.X, min.Y, min.Z),
+                        new Point3d(max.X, max.Y, min.Z), new Point3d(min.X, max.Y, min.Z)
                     };
+                }
 
-                    double dcsMinX = double.MaxValue;
-                    double dcsMinY = double.MaxValue;
-                    double dcsMaxX = double.MinValue;
-                    double dcsMaxY = double.MinValue;
-
-                    foreach (Point3d point in points)
-                    {
-                        Point3d transformed = point.TransformBy(wcsToDcs);
-                        dcsMinX = Math.Min(dcsMinX, transformed.X);
-                        dcsMinY = Math.Min(dcsMinY, transformed.Y);
-                        dcsMaxX = Math.Max(dcsMaxX, transformed.X);
-                        dcsMaxY = Math.Max(dcsMaxY, transformed.Y);
-                    }
-
-                    if (!IsFinite(dcsMinX) || !IsFinite(dcsMinY) || !IsFinite(dcsMaxX) || !IsFinite(dcsMaxY)) return false;
-                    if (dcsMaxX - dcsMinX < 1.0 || dcsMaxY - dcsMinY < 1.0) return false;
-
-                    window = new Extents2d(dcsMinX, dcsMinY, dcsMaxX, dcsMaxY);
+                // AutoCAD keeps the overall paper viewport in a plan view. Its floating
+                // viewports already have their own orientations in the layout.
+                if (!block.IsModelSpace)
+                {
+                    using (var paperView = doc.Editor.GetCurrentView())
+                        window = ProjectFrame(corners, paperView);
                     return true;
                 }
+
+                using (var view = doc.Editor.GetCurrentView())
+                {
+                    view.ViewDirection = hasFrame ? block.FrameNormal : Vector3d.ZAxis;
+                    view.ViewTwist = hasFrame ? -block.FrameRotation : 0.0;
+                    view.PerspectiveEnabled = false;
+                    view.Target = corners[0] + (corners[2] - corners[0]) * 0.5;
+
+                    var bounds = ProjectFrame(corners, view);
+                    double width = bounds.MaxPoint.X - bounds.MinPoint.X;
+                    double height = bounds.MaxPoint.Y - bounds.MinPoint.Y;
+                    double aspect = view.Height > 0 && view.Width > 0 ? view.Width / view.Height : 1.0;
+                    view.CenterPoint = bounds.MinPoint + (bounds.MaxPoint - bounds.MinPoint) * 0.5;
+                    view.Height = Math.Max(height, width / aspect) * 1.05;
+                    view.Width = view.Height * aspect;
+                    doc.Editor.SetCurrentView(view);
+                }
+
+                using (var actualView = doc.Editor.GetCurrentView())
+                    window = ProjectFrame(corners, actualView);
+                return true;
             }
-            catch
+            catch (System.Exception ex)
             {
+                error = $"{block.DrawNum} {block.DrawTitle} 的图框打印视图设置失败：{ex.Message}";
                 return false;
             }
+        }
+
+        private static Extents2d ProjectFrame(Point3d[] corners, ViewTableRecord view)
+        {
+            var dcsToWcs = Matrix3d.Rotation(-view.ViewTwist, view.ViewDirection, view.Target)
+                * Matrix3d.Displacement(view.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(view.ViewDirection);
+            Matrix3d wcsToDcs = dcsToWcs.Inverse();
+            var first = corners[0].TransformBy(wcsToDcs);
+            double minX = first.X, minY = first.Y, maxX = first.X, maxY = first.Y;
+            foreach (Point3d corner in corners)
+            {
+                Point3d point = corner.TransformBy(wcsToDcs);
+                minX = Math.Min(minX, point.X);
+                minY = Math.Min(minY, point.Y);
+                maxX = Math.Max(maxX, point.X);
+                maxY = Math.Max(maxY, point.Y);
+            }
+            if (!IsFinite(minX) || !IsFinite(minY) || !IsFinite(maxX) || !IsFinite(maxY) ||
+                maxX - minX < 1.0 || maxY - minY < 1.0)
+                throw new InvalidOperationException("图框打印范围无效或过小。");
+
+            return new Extents2d(minX, minY, maxX, maxY);
         }
 
         private static PlotRotation ChooseRotation(Extents2d window, Point2d paperSize)

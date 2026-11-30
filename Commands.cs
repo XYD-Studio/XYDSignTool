@@ -26,8 +26,8 @@ namespace XYDSignTool
         public void GenerateCadTable()
         {
             var doc = Application.DocumentManager.MdiActiveDocument; if (doc == null) return;
-            var data = GatherAndSortData(doc.Editor, out List<string> areaOrder);
-            AttributeCenterCommands.ShowStandard(data, false);
+            var data = AttributeCenterCommands.GatherSortedSigns(false, out var sortOrder);
+            if (data != null) AttributeCenterCommands.ShowStandard(data, false, sortOrder);
         }
 
         // ==================== ★新增：导出 JSON 数据库★ ====================
@@ -38,7 +38,7 @@ namespace XYDSignTool
             if (doc == null) return;
             Editor ed = doc.Editor;
 
-            var data = GatherAndSortData(ed, out List<string> areaOrder);
+            var data = AttributeCenterCommands.GatherSortedSigns(false, out _);
             if (data == null || data.Count == 0) return;
 
             SaveFileDialog sfd = new SaveFileDialog
@@ -74,8 +74,8 @@ namespace XYDSignTool
         public void ExportXlsList()
         {
             var doc = Application.DocumentManager.MdiActiveDocument; if (doc == null) return;
-            var data = GatherAndSortData(doc.Editor, out List<string> areaOrder);
-            AttributeCenterCommands.ShowStandard(data, false);
+            var data = AttributeCenterCommands.GatherSortedSigns(false, out var sortOrder);
+            if (data != null) AttributeCenterCommands.ShowStandard(data, false, sortOrder);
         }
 
         // ==================== 3. 终极造价结算命令 ====================
@@ -84,9 +84,8 @@ namespace XYDSignTool
         {
             Document doc = Application.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
-            Editor ed = doc.Editor;
 
-            var data = GatherAndSortData(ed, out List<string> areaOrder);
+            var data = AttributeCenterCommands.GatherSortedSigns(false, out var sortOrder);
             if (data == null || data.Count == 0) return;
 
             // 提取工艺并弹出单价管理器
@@ -111,7 +110,7 @@ namespace XYDSignTool
 
             if (!pmWin.IsConfirmed)
             {
-                ed.WriteMessage("\n已取消造价结算。");
+                doc.Editor.WriteMessage("\n已取消造价结算。");
                 return;
             }
 
@@ -130,61 +129,23 @@ namespace XYDSignTool
                 item.BasePrice = priceDict.TryGetValue(tech, out price) ? price : 0.0;
             }
 
-            AttributeCenterCommands.ShowStandard(data, true);
+            AttributeCenterCommands.ShowStandard(data, true, sortOrder);
         }
 
         // ==================== 4. 可视化网格编辑器回写命令 ====================
+        [CommandMethod("XYD_LOCK_SIGNS")]
+        public void LockSignBlocks()
+        {
+            var document = Application.DocumentManager.MdiActiveDocument;
+            if (document == null) return;
+            int changed = SignExtractor.ProtectLocalSigns(document.Database);
+            document.Editor.WriteMessage("\n[XYD] 已为 " + changed + " 个标识块定义或动态表示启用防炸开保护。");
+        }
+
         [CommandMethod("XYD_EDIT", CommandFlags.Session)]
         public void EditDrawingAttributes()
         {
             AttributeCenterCommands.OpenStandard(true);
-        }
-
-        // ==================== 高度聚合的内部提取与排序引擎 ====================
-        private List<SignItem> GatherAndSortData(Editor ed, out List<string> areaOrder)
-        {
-            areaOrder = new List<string>();
-
-            List<SignItem> allData = AttributeCenterCommands.GatherSigns(false);
-            if (allData.Count == 0) return null;
-
-            List<string> uniqueAreas = GetUniqueAreas(allData);
-            AreaSorterWindow sorterWin = new AreaSorterWindow(uniqueAreas);
-            Application.ShowModalWindow(sorterWin);
-
-            if (!sorterWin.IsConfirmed)
-            {
-                ed.WriteMessage("\n已取消操作。");
-                return null;
-            }
-
-            areaOrder = new List<string>(sorterWin.Areas);
-
-            foreach (var item in allData)
-            {
-                item.CategoryId = areaOrder.IndexOf(item.Area);
-            }
-
-            allData.Sort((a, b) =>
-            {
-                int cmp = a.CategoryId.CompareTo(b.CategoryId);
-                if (cmp != 0) return cmp;
-                cmp = string.Compare(a.BlockName, b.BlockName, StringComparison.OrdinalIgnoreCase);
-                if (cmp != 0) return cmp;
-                return string.Compare(a.No, b.No, StringComparison.OrdinalIgnoreCase);
-            });
-
-            return allData;
-        }
-
-        private List<string> GetUniqueAreas(List<SignItem> data)
-        {
-            List<string> list = new List<string>();
-            foreach (var item in data)
-            {
-                if (!list.Contains(item.Area)) list.Add(item.Area);
-            }
-            return list;
         }
 
         private static string NormalizeTechName(string value)

@@ -64,6 +64,12 @@ namespace XYDSignTool.Tests
                 Check(ribbon.ActiveTab == ribbon.Tabs[2] && ribbon.Tabs.Count == 3, "active XYD tab was lost on replacement");
                 Check(ribbon.Tabs[0] == cad && ribbon.Tabs[1] == tarch && cad.IsVisible && tarch.IsVisible, "other toolbars were hidden");
                 log.AppendLine("PASS explicit refresh activates XYD; automatic repair retains its selection");
+                var signs = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "标识系统算量").Source;
+                var signCommands = signs.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                    .Select(item => ((string)item.CommandParameter).Trim()).ToList();
+                Check(signCommands.Count(command => command == "XYD_SIGN_CENTER") == 1 &&
+                    !signCommands.Contains("XYD_EDIT"), "only the list center provides a Ribbon edit entry");
+                log.AppendLine("PASS sign center is the single Ribbon entry for editing signs");
                 var panel = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "统计与测量").Source;
                 var button = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().Single(b => b.Text == "PL 打断");
                 Check(button.Size == RibbonItemSize.Standard && button.ShowText && button.ShowImage && (string)button.CommandParameter == "XYD_PLBREAK ", "break button lost compact layout or command");

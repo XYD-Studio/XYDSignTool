@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 
 namespace XYDSignTool
 {
@@ -115,7 +116,8 @@ namespace XYDSignTool
             string title = GetMappedValue(attrs, rule.DrawTitleTags);
             if (string.IsNullOrEmpty(title) || (!includeCover && title.Contains("封面"))) return null;
 
-            string pageSize = GetMappedValue(attrs, rule.PageSizeTags);
+            string dynamicSize = TitleFrameLibrary.ReadPaper(br, effectiveName);
+            string pageSize = string.IsNullOrEmpty(dynamicSize) ? GetMappedValue(attrs, rule.PageSizeTags) : dynamicSize;
             if (string.IsNullOrWhiteSpace(pageSize) && rule.ExtractPageSizeFromBlockName)
             {
                 pageSize = TitleBlockRecognitionSettings.ExtractPageSizeFromBlockName(effectiveName);
@@ -134,6 +136,7 @@ namespace XYDSignTool
                 DrawNum = GetMappedValue(attrs, rule.DrawNumTags),
                 DrawTitle = title,
                 PageSize = pageSize,
+                PageSizeFromDynamicBlock = !string.IsNullOrEmpty(dynamicSize),
                 DrawScale = GetMappedValue(attrs, rule.DrawScaleTags),
                 Version = GetMappedValue(attrs, rule.VersionTags),
                 Date = GetMappedValue(attrs, rule.DateTags),
@@ -142,10 +145,15 @@ namespace XYDSignTool
 
             try
             {
-                Extents3d ext;
-                if (!TryGetFrameExtents(br, tr, out ext)) return null;
+                if (!TryGetFrameExtents(br, tr, out var ext, out var plotCorners)) return null;
                 model.MinPt = ext.MinPoint;
                 model.MaxPt = ext.MaxPoint;
+                model.PlotCorners = plotCorners;
+                if (plotCorners != null)
+                {
+                    model.FrameRotation = br.Rotation;
+                    model.FrameNormal = br.Normal;
+                }
             }
             catch { return null; }
 
@@ -157,13 +165,18 @@ namespace XYDSignTool
             return GetMappedValue(attrs, TitleBlockRecognitionSettings.SplitNames(tagNames));
         }
 
-        private static bool TryGetFrameExtents(BlockReference br, Transaction tr, out Extents3d extents)
+        private static bool TryGetFrameExtents(BlockReference br, Transaction tr, out Extents3d extents,
+            out Point3d[] plotCorners)
         {
             extents = new Extents3d();
+            plotCorners = null;
+            Extents3d localExtents = new Extents3d();
             bool hasExtents = false;
+            Matrix3d frameTransform = Matrix3d.Identity;
 
             try
             {
+                frameTransform = br.BlockTransform;
                 BlockTableRecord btr = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
                 if (btr != null)
                 {
@@ -181,16 +194,19 @@ namespace XYDSignTool
 
                         try
                         {
-                            Extents3d entExt = ent.GeometricExtents;
-                            entExt.TransformBy(br.BlockTransform);
+                            Extents3d local = ent.GeometricExtents;
+                            Extents3d entExt = local;
+                            entExt.TransformBy(frameTransform);
                             if (!hasExtents)
                             {
                                 extents = entExt;
+                                localExtents = local;
                                 hasExtents = true;
                             }
                             else
                             {
                                 extents.AddExtents(entExt);
+                                localExtents.AddExtents(local);
                             }
                         }
                         catch { }
@@ -199,7 +215,22 @@ namespace XYDSignTool
             }
             catch { }
 
-            if (hasExtents) return true;
+            if (hasExtents)
+            {
+                Point3d min = localExtents.MinPoint;
+                Point3d max = localExtents.MaxPoint;
+                if (max.X > min.X && max.Y > min.Y)
+                {
+                    plotCorners = new[]
+                    {
+                        min.TransformBy(frameTransform),
+                        new Point3d(max.X, min.Y, min.Z).TransformBy(frameTransform),
+                        new Point3d(max.X, max.Y, min.Z).TransformBy(frameTransform),
+                        new Point3d(min.X, max.Y, min.Z).TransformBy(frameTransform)
+                    };
+                }
+                return true;
+            }
 
             try
             {

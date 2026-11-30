@@ -21,19 +21,29 @@ namespace XYDSignTool
             try { var window = new MappingEditorWindow(frames); Application.ShowModalWindow(window); if (window.Accepted) OpenAdvanced(window.Profile); }
             catch (System.Exception ex) { Application.ShowAlertDialog(ex.Message); }
         }
-        public static void OpenStandard(bool includeExcluded)
+        public static void OpenStandard(bool showExcluded)
         {
             try
             {
-                var data = GatherSigns(includeExcluded); if (data.Count == 0) return;
-                var sorter = new AreaSorterWindow(data.Select(d => d.Area).Distinct().ToList()); Application.ShowModalWindow(sorter);
-                if (!sorter.IsConfirmed) return;
-                foreach (var item in data) item.CategoryId = sorter.Areas.IndexOf(item.Area);
-                data = data.OrderBy(d => d.CategoryId).ThenBy(d => d.BlockName, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.No, StringComparer.OrdinalIgnoreCase).ToList();
-                ShowStandard(data, false);
+                var data = GatherSortedSigns(true, out var sortOrder);
+                if (data != null && data.Count > 0) ShowStandard(data, false, sortOrder, showExcluded);
             }
             catch (System.Exception ex) { Application.ShowAlertDialog(ex.Message); }
         }
+        internal static List<SignItem> GatherSortedSigns(bool includeExcluded, out SignSortOrder sortOrder)
+        {
+            sortOrder = null;
+            var data = GatherSigns(includeExcluded);
+            if (data.Count == 0) return data;
+
+            var sorter = new AreaSorterWindow(data);
+            Application.ShowModalWindow(sorter);
+            if (!sorter.IsConfirmed) return null;
+
+            sortOrder = sorter.CreateOrder(data);
+            return sortOrder.SortSigns(data);
+        }
+
         public static List<SignItem> GatherSigns(bool includeExcluded)
         {
             var selector = new AttributeSourceWindow(true); Application.ShowModalWindow(selector); var result = new List<SignItem>();
@@ -52,7 +62,8 @@ namespace XYDSignTool
                         result.AddRange(list);
                     }
                 }
-                else if (Path.GetExtension(source.Path).Equals(".json", StringComparison.OrdinalIgnoreCase)) result.AddRange(SignExtractor.ReadJson(source.Path));
+                else if (Path.GetExtension(source.Path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    result.AddRange(SignExtractor.ReadJson(source.Path).Where(item => includeExcluded || item.IsCount != "否"));
                 else
                 {
                     using (var db = new Database(false, true))
@@ -71,11 +82,16 @@ namespace XYDSignTool
         }
         public static void ShowStandard(List<SignItem> data, bool cost)
         {
+            ShowStandard(data, cost, null);
+        }
+
+        internal static void ShowStandard(List<SignItem> data, bool cost, SignSortOrder sortOrder, bool showExcluded = false)
+        {
             if (data == null || data.Count == 0) { Application.ShowAlertDialog("没有可提取的标识属性块。"); return; }
             if (!cost)
                 foreach (var item in data) { double price; if (RibbonBuilder.PriceDictCache.TryGetValue((item.Tech ?? "").Trim(), out price)) item.BasePrice = price; }
             var profile = StandardSignAdapter.Profile(cost);
-            Application.ShowModalWindow(new AttributeCenterWindow(profile, StandardSignAdapter.Rows(data), true, cost));
+            Application.ShowModalWindow(new AttributeCenterWindow(profile, StandardSignAdapter.Rows(data), true, cost, sortOrder, showExcluded));
         }
         public static void OpenAdvanced(AttributeMappingProfile profile)
         {

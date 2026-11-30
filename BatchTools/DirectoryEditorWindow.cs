@@ -56,7 +56,7 @@ namespace XYDSignTool
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             // 1. 顶部控制面板
-            StackPanel topPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            var topPanel = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
             topPanel.Children.Add(new TextBlock { Text = "可选字段：", VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 10, 0) });
 
             _chkScale = new CheckBox { Content = "比例", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
@@ -94,6 +94,9 @@ namespace XYDSignTool
             topPanel.Children.Add(btnFillVersion);
             topPanel.Children.Add(btnFillRemarks);
 
+            var affix = new Button { Content = "批量添加图号前后缀", Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0) };
+            affix.Click += (s, e) => AddNumberAffixes();
+            topPanel.Children.Add(affix);
             Grid.SetRow(topPanel, 0); mainGrid.Children.Add(topPanel);
 
             // 2. 核心网格 
@@ -115,6 +118,11 @@ namespace XYDSignTool
             _dataGrid.Columns.Add(new DataGridTextColumn { Header = "空间/布局", Binding = new Binding("SpaceDisplayName"), Width = 100, IsReadOnly = true });
             _dataGrid.Columns.Add(new DataGridTextColumn { Header = "图号", Binding = new Binding("DrawNum") { Mode = BindingMode.TwoWay }, Width = 140 });
             _dataGrid.Columns.Add(new DataGridTextColumn { Header = "图纸名称", Binding = new Binding("DrawTitle") { Mode = BindingMode.TwoWay }, Width = 280 });
+            _dataGrid.BeginningEdit += (s, e) =>
+            {
+                if (Equals(e.Column.Header, "图幅") && e.Row.Item is TitleBlockModel item && item.PageSizeFromDynamicBlock)
+                    e.Cancel = true;
+            };
             _dataGrid.Columns.Add(new DataGridTextColumn { Header = "图幅", Binding = new Binding("PageSize") { Mode = BindingMode.TwoWay }, Width = 80 });
 
             _colScale = new DataGridTextColumn { Header = "比例", Binding = new Binding("DrawScale") { Mode = BindingMode.TwoWay }, Width = 80, Visibility = Visibility.Collapsed };
@@ -151,6 +159,47 @@ namespace XYDSignTool
             Grid.SetRow(bottomPanel, 2); mainGrid.Children.Add(bottomPanel);
 
             this.Content = mainGrid;
+        }
+
+        private void AddNumberAffixes()
+        {
+            if (!_dataGrid.CommitEdit(DataGridEditingUnit.Cell, true) || !_dataGrid.CommitEdit(DataGridEditingUnit.Row, true)) return;
+            var selected = _dataGrid.SelectedItems.OfType<TitleBlockModel>().ToList();
+            var scope = new ComboBox { ItemsSource = new[] { "选中行", "全部行" }, SelectedIndex = selected.Count == 0 ? 1 : 0, Width = 100 };
+            var input = new DrawingNumberAffixFields();
+            var panel = new StackPanel { Margin = new Thickness(14) };
+            panel.Children.Add(scope);
+            panel.Children.Add(input);
+            var status = new TextBlock { Margin = new Thickness(0, 4, 0, 5) };
+            panel.Children.Add(status);
+            var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var ok = new Button { Content = "添加", Width = 78, Margin = new Thickness(0, 0, 6, 0), IsDefault = true };
+            var cancel = new Button { Content = "取消", Width = 78, IsCancel = true };
+            buttons.Children.Add(ok);
+            buttons.Children.Add(cancel);
+            panel.Children.Add(buttons);
+            var dialog = new Window
+            {
+                Title = "批量添加图号前后缀", Owner = this, Width = 440, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false, Content = panel
+            };
+
+            List<TitleBlockModel> Targets() => (scope.SelectedIndex == 0 ? (IEnumerable<TitleBlockModel>)selected : Items)
+                .Where(item => !string.IsNullOrWhiteSpace(item.DrawNum)).ToList();
+            void UpdateStatus()
+            {
+                var targets = Targets();
+                status.Text = "匹配 " + targets.Count + " 行"
+                    + (targets.Count == 0 ? "" : "，示例：" + input.Apply(targets[0].DrawNum));
+                ok.IsEnabled = targets.Count > 0 && input.HasText;
+            }
+            scope.SelectionChanged += (s, e) => UpdateStatus();
+            input.Changed += UpdateStatus;
+            ok.Click += (s, e) => dialog.DialogResult = true;
+            UpdateStatus();
+            if (dialog.ShowDialog() == true)
+                foreach (var item in Targets()) item.DrawNum = input.Apply(item.DrawNum);
         }
 
         public void ApplyImportedItems(List<TitleBlockModel> importedItems, List<string> importedFields)

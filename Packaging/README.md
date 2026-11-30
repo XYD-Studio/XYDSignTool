@@ -3,16 +3,16 @@
 This folder contains the reproducible packaging flow for the multi-version
 AutoCAD installer.
 
-V1.3 uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
+The package uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
 `PMPFiles/XYD_PaperSizes.pmp` as the authoritative resources for all four
 payloads. Missing required resources fail packaging explicitly. Older ignored
 `Installer/Contents` and `bin` resources cannot overwrite these inputs.
 Signature libraries and user mapping profiles are never included in the package.
-The assembly version is `1.3.0.0`; the installer version is `1.3.0`.
+The managed assembly version is `1.6.0.0`. The installer version is `1.6.0`.
 
 ## Build
 
-Run from the repository root:
+Install the Visual Studio 2022 Desktop development with C++ workload (MSVC v143 and a Windows SDK), the .NET 8 SDK and the .NET Framework targeting packs. Inno Setup 6 is required to compile the installer. Run from the repository root:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
@@ -25,10 +25,12 @@ The script builds these payloads:
 - `AutoCAD2021-2024` using an installed AutoCAD 2021-2024 reference directory
 - `AutoCAD2025-2026` using ObjectARX 2025 or 2026 .NET 8 references
 
+The script builds `Native/XYDImageEmbed.vcxproj` once for x64 and places `XYDImageEmbed.dll` beside `XYDSignTool.dll` in each payload. Direct `NETLOAD` testing also needs both files in the same directory. The retired batch image LSP is excluded from all payloads.
+
 The final installer is written to:
 
 ```text
-Installer\Output\XYD_Toolkit_V1.3_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V1.6_AutoCAD2018-2026_Setup.exe
 ```
 
 ## SDK Inputs

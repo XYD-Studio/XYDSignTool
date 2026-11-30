@@ -134,14 +134,9 @@ namespace XYDSignTool
         }
         public static List<AttributeRecord> SortRows(IEnumerable<AttributeRecord> source, IList<string> areaOrder)
         {
-            var result = new List<AttributeRecord>(); int category = 0;
-            foreach (var group in source.GroupBy(r => r.Area ?? "").OrderBy(g => { int i = areaOrder.IndexOf(g.Key); return i < 0 ? int.MaxValue : i; }))
-            {
-                foreach (var row in group.OrderBy(r => r.Sign == null ? "" : r.Sign.BlockName, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Value("No"), StringComparer.OrdinalIgnoreCase))
-                { row.Category = category; if (row.Sign != null) row.Sign.CategoryId = category; result.Add(row); }
-                category++;
-            }
-            return result;
+            var rows = source.ToList();
+            var order = new SignSortOrder(areaOrder, SignSortOrder.DefaultInstallTypes(rows.Select(row => row.Value("InstallType"))));
+            return order.SortRows(rows);
         }
     }
 }

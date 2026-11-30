@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,12 +12,15 @@ using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace XYDSignTool
 {
-    public class AttributeCenterWindow : Window
+    public partial class AttributeCenterWindow : Window
     {
         private readonly AttributeMappingProfile _profile;
-        private readonly ObservableCollection<AttributeRecord> _rows;
+        private List<AttributeRecord> _rows;
         private readonly bool _standard, _cost;
-        private readonly List<string> _areaOrder;
+        private readonly SignSortOrder _signSortOrder;
+        private readonly CheckBox _showExcluded;
+        private string _filterColumn;
+        private string _filterText = "";
         private bool _pricesConfirmed;
         private readonly DataGrid _grid;
         private readonly Dictionary<DataGridColumn, MappingColumn> _columnMap = new Dictionary<DataGridColumn, MappingColumn>();
@@ -27,9 +29,19 @@ namespace XYDSignTool
         private readonly CheckBox _signatures, _summary;
         private readonly TextBlock _status;
         public AttributeCenterWindow(AttributeMappingProfile profile, List<AttributeRecord> rows, bool standard = false, bool cost = false)
+            : this(profile, rows, standard, cost, null) { }
+
+        internal AttributeCenterWindow(AttributeMappingProfile profile, List<AttributeRecord> rows, bool standard, bool cost, SignSortOrder sortOrder)
+            : this(profile, rows, standard, cost, sortOrder, false) { }
+
+        internal AttributeCenterWindow(AttributeMappingProfile profile, List<AttributeRecord> rows, bool standard, bool cost,
+            SignSortOrder sortOrder, bool showExcluded)
         {
-            _profile = profile; _rows = new ObservableCollection<AttributeRecord>(rows); _standard = standard; _cost = cost;
-            _areaOrder = rows.OrderBy(r => r.Category).Select(r => r.Area ?? "").Distinct().ToList();
+            _profile = profile; _rows = rows.ToList(); _standard = standard; _cost = cost;
+            _signSortOrder = sortOrder;
+            if (standard && _signSortOrder == null)
+                _signSortOrder = new SignSortOrder(rows.OrderBy(row => row.Category).Select(row => row.Area),
+                    SignSortOrder.DefaultInstallTypes(rows.Select(row => row.Value("InstallType"))));
             _pricesConfirmed = cost;
             Title = standard ? "标识清单中心" : profile.TitleBlocks ? "高级图框编辑" : "自定义映射清单中心";
             Width = Math.Min(1400, SystemParameters.WorkArea.Width - 40); Height = Math.Min(780, SystemParameters.WorkArea.Height - 60);
@@ -62,9 +74,21 @@ namespace XYDSignTool
             _signatures = new CheckBox { Content = "增加 / 同步电子签", Margin = new Thickness(5), Visibility = profile.TitleBlocks ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed, IsChecked = false }; options.Children.Add(_signatures);
             if (!standard) MappingEditorWindow.AddButton(options, "编辑映射 / 追加样本", EditMapping);
             if (!standard) MappingEditorWindow.AddButton(options, "汇总预览", PreviewSummary);
-            if (standard) MappingEditorWindow.AddButton(options, "单价设置", ConfigurePrices);
+            if (standard)
+            {
+                MappingEditorWindow.AddButton(options, "单价设置", ConfigurePrices);
+                _showExcluded = new CheckBox
+                {
+                    Content = "显示不计数标识", IsChecked = showExcluded, Margin = new Thickness(6),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                options.Children.Add(_showExcluded);
+            }
             options.Children.Add(new TextBlock { Text = "拖动表头调整输出顺序。未点击回写时，表格编辑不会修改 DWG。", Margin = new Thickness(6), Foreground = Brushes.Gray });
-            top.Children.Add(options); root.Children.Add(top);
+            top.Children.Add(options);
+            var rowTools = standard ? new WrapPanel() : null;
+            if (standard) top.Children.Add(rowTools);
+            root.Children.Add(top);
             var bottom = new WrapPanel(); DockPanel.SetDock(bottom, Dock.Bottom);
             MappingEditorWindow.AddButton(bottom, "回写图块属性", () => Write(false));
             if (profile.TitleBlocks) MappingEditorWindow.AddButton(bottom, "移除生成签名", () => Write(true));
@@ -77,7 +101,7 @@ namespace XYDSignTool
             _status = new TextBlock { Text = "明细：" + rows.Count + " 行。" + (profile.TitleBlocks ? "电子签默认关闭；应用图框设置时，会签姓名文字仍隐藏。" : "只读计算列、字段属性和没有来源的导入行不能回写。"), Margin = new Thickness(3), TextWrapping = TextWrapping.Wrap };
             var lower = new StackPanel(); DockPanel.SetDock(lower, Dock.Bottom); lower.Children.Add(bottom); lower.Children.Add(_status); root.Children.Add(lower);
             _grid = new DataGrid { AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, CanUserReorderColumns = true,
-                ItemsSource = _rows, SelectionMode = DataGridSelectionMode.Extended, SelectionUnit = DataGridSelectionUnit.FullRow, FrozenColumnCount = 2, EnableRowVirtualization = true };
+                CanUserSortColumns = !standard, ItemsSource = _rows, SelectionMode = DataGridSelectionMode.Extended, SelectionUnit = DataGridSelectionUnit.FullRow, FrozenColumnCount = 2, EnableRowVirtualization = true };
             _grid.Columns.Add(MappingEditorWindow.TextColumn("来源图纸", "SourceDisplay", 160, true)); _grid.Columns.Add(MappingEditorWindow.TextColumn("空间", "Layout", 90, true));
             foreach (var c in profile.Columns.OrderBy(c => c.Order))
             {
@@ -91,16 +115,29 @@ namespace XYDSignTool
                 if (_columnMap.TryGetValue(e.Column, out c) && (!(e.Row.Item as AttributeRecord).Cells.TryGetValue(c.Id, out cell) || cell.ReadOnly))
                 { e.Cancel = true; _status.Text = cell == null ? "该图块没有此属性。" : "不能编辑：" + (cell.Reason ?? "只读计算或导入数据"); }
             };
+            if (standard)
+            {
+                InitializeRowOrdering(rowTools);
+                _showExcluded.Click += (s, e) => ChangeCountVisibility();
+                _grid.RowEditEnding += (s, e) =>
+                {
+                    if (e.EditAction == DataGridEditAction.Commit && !MatchesFilter((AttributeRecord)e.Row.Item))
+                        Dispatcher.BeginInvoke(new Action(RefreshFilterAfterEdit));
+                };
+                ApplyFilter();
+            }
             root.Children.Add(_grid); Content = root; RefreshVisibility();
         }
         private void Commit()
         {
-            if (!_grid.CommitEdit(DataGridEditingUnit.Cell, true) || !_grid.CommitEdit(DataGridEditingUnit.Row, true)) throw new InvalidOperationException("请先修正表格中的无效输入。");
+            CommitGridEdit();
             foreach (var r in _rows) StandardSignAdapter.RefreshCalculated(r);
+            foreach (var region in _manualRegionOrders)
+                region.Value.RemoveAll(row => SignSortOrder.AreaKey(row.Area) != region.Key);
         }
         private void ConfigurePrices()
         {
-            Commit(); var techs = _rows.Where(r => r.Sign != null && r.Value("IsCount") != "否").Select(r => r.Value("Tech").Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            Commit(); var techs = _rows.Where(r => r.Sign != null && IsCounted(r)).Select(r => r.Value("Tech").Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (techs.Any(string.IsNullOrWhiteSpace)) throw new InvalidOperationException("有空工艺，请先填写。");
             var prices = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             foreach (string tech in techs) { double price; prices[tech] = RibbonBuilder.PriceDictCache.TryGetValue(tech, out price) ? price : 0; }
@@ -127,13 +164,55 @@ namespace XYDSignTool
         private List<AttributeRecord> OutputRows()
         {
             Commit(); var rows = CollectionViewSource.GetDefaultView(_rows).Cast<AttributeRecord>().ToList();
-            if (_standard) rows = StandardSignAdapter.SortRows(rows.Where(r => r.Value("IsCount") != "否"), _areaOrder);
+            if (_standard) rows = OrderedSignRows(rows.Where(IsCounted));
             return _summary.IsChecked == true ? AttributeMappingService.Summarize(rows, _profile) : rows;
         }
         private void Filter()
         {
-            Commit(); var column = _target.SelectedItem as MappingColumn; string text = _search.Text;
-            CollectionViewSource.GetDefaultView(_rows).Filter = item => string.IsNullOrEmpty(text) || (column != null && ((AttributeRecord)item).Value(column.Id).IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0);
+            Commit();
+            _filterColumn = (_target.SelectedItem as MappingColumn)?.Id;
+            _filterText = _search.Text;
+            ApplyFilter();
+        }
+
+        private static bool IsCounted(AttributeRecord row) => row.Value("IsCount") != "否";
+
+        private bool MatchesFilter(AttributeRecord row)
+        {
+            return (!_standard || _showExcluded.IsChecked == true || IsCounted(row))
+                && (_filterText.Length == 0 || (_filterColumn != null
+                    && row.Value(_filterColumn).IndexOf(_filterText, StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        private void ApplyFilter()
+        {
+            CollectionViewSource.GetDefaultView(_rows).Filter = item => MatchesFilter((AttributeRecord)item);
+        }
+
+        private void CommitGridEdit()
+        {
+            if (!_grid.CommitEdit(DataGridEditingUnit.Cell, true) || !_grid.CommitEdit(DataGridEditingUnit.Row, true))
+                throw new InvalidOperationException("请先修正表格中的无效输入。");
+        }
+
+        private void ChangeCountVisibility()
+        {
+            try
+            {
+                CommitGridEdit();
+                ApplyFilter();
+            }
+            catch (InvalidOperationException ex)
+            {
+                _showExcluded.IsChecked = _showExcluded.IsChecked != true;
+                _status.Text = ex.Message;
+            }
+        }
+
+        private void RefreshFilterAfterEdit()
+        {
+            if (IsLoaded && !((System.ComponentModel.IEditableCollectionView)_grid.Items).IsEditingItem)
+                _grid.Items.Refresh();
         }
         private void Fill(bool replace)
         {
@@ -146,6 +225,7 @@ namespace XYDSignTool
                 if (!row.Cells.TryGetValue(column.Id, out cell) || cell.ReadOnly) { skipped++; continue; }
                 if (!replace || cell.Value == _old.Text) { cell.Value = _fill.Text; changed++; }
             }
+            if (_standard && changed > 0) _grid.Items.Refresh();
             _status.Text = "已填入 " + changed + " 行；只读或缺失属性跳过 " + skipped + " 行。尚未回写。";
         }
         private void Write(bool remove)
@@ -160,7 +240,7 @@ namespace XYDSignTool
         }
         private void Export(string kind, bool cost)
         {
-            if (cost && (!_pricesConfirmed || _rows.Any(r => r.Sign != null && !RibbonBuilder.PriceDictCache.ContainsKey(r.Value("Tech").Trim())))) ConfigurePrices();
+            if (cost && (!_pricesConfirmed || _rows.Any(r => r.Sign != null && IsCounted(r) && !RibbonBuilder.PriceDictCache.ContainsKey(r.Value("Tech").Trim())))) ConfigurePrices();
             var rows = OutputRows(); var columns = SelectedColumns();
             if (cost && rows.Any(r => r.Sign != null && string.IsNullOrWhiteSpace(r.Value("Tech")))) throw new InvalidOperationException("造价清单有空工艺，请先填写。");
             var dialog = new SaveFileDialog { Filter = kind == "JSON" ? "JSON (*.json)|*.json" : "Excel 清单 (*.xls)|*.xls", FileName = Title + (cost ? "_含造价" : "") + "_" + DateTime.Now.ToString("yyMMdd") };

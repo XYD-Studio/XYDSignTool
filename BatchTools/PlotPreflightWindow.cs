@@ -47,6 +47,8 @@ namespace XYDSignTool
         private Button _btnCancel;
         private Button _btnInjectPaperSizes;
         private Button _btnRefreshPaperSizes;
+        private CheckBox _useNumberAffixes;
+        private DrawingNumberAffixFields _numberAffixes;
 
         public ObservableCollection<string> Printers { get; private set; }
         public ObservableCollection<string> PlotStyles { get; private set; }
@@ -56,6 +58,10 @@ namespace XYDSignTool
         public string FinalStyleSheet { get; private set; } // ★ 抛出最终选择的打印样式
         public Dictionary<string, string> FinalMapping { get; private set; }
         public bool IsConfirmed { get; private set; }
+        internal Func<string> ValidatePdfNames { get; set; }
+
+        internal string FormatPdfDrawingNumber(string original) =>
+            _useNumberAffixes.IsChecked == true ? _numberAffixes.Apply(original) : original;
 
         public PlotPreflightWindow(List<string> printers, string defaultPrinter, List<string> plotStyles, string defaultStyle, List<string> paperSizes)
         {
@@ -126,6 +132,15 @@ namespace XYDSignTool
             _cboStyles = new ComboBox { Width = 360, ItemsSource = PlotStyles, VerticalContentAlignment = VerticalAlignment.Center };
             stylePanel.Children.Add(_cboStyles);
             optionPanel.Children.Add(stylePanel);
+
+            var namingPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            _useNumberAffixes = new CheckBox { Content = "给本批 PDF 文件名中的图号添加前后缀" };
+            _numberAffixes = new DrawingNumberAffixFields { IsEnabled = false };
+            _useNumberAffixes.Checked += (s, e) => _numberAffixes.IsEnabled = true;
+            _useNumberAffixes.Unchecked += (s, e) => _numberAffixes.IsEnabled = false;
+            namingPanel.Children.Add(_useNumberAffixes);
+            namingPanel.Children.Add(_numberAffixes);
+            optionPanel.Children.Add(namingPanel);
 
             Grid.SetRow(optionPanel, 1); mainGrid.Children.Add(optionPanel);
 
@@ -255,6 +270,12 @@ namespace XYDSignTool
                     return;
                 }
                 FinalMapping[item.RequestedSize] = item.SelectedCanonicalName;
+            }
+            string conflicts = ValidatePdfNames?.Invoke();
+            if (!string.IsNullOrEmpty(conflicts))
+            {
+                MessageBox.Show(this, conflicts, "PDF 文件名冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
             IsConfirmed = true;
             this.Close();

@@ -1,154 +1,246 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 
 namespace XYDSignTool
 {
-    /// <summary>
-    /// 大类排序可视化窗口 (纯 C# WPF 编写)
-    /// </summary>
     public class AreaSorterWindow : Window
     {
-        private ListBox _listBox;
-        private Button _btnUp;
-        private Button _btnDown;
-        private Button _btnOk;
-        private Button _btnCancel;
+        private readonly ObservableCollection<string> _installTypes = new ObservableCollection<string>();
+        private readonly Dictionary<string, ObservableCollection<string>> _regionalOrders =
+            new Dictionary<string, ObservableCollection<string>>(StringComparer.Ordinal);
+        private readonly ILookup<string, string> _typesByArea;
+        private readonly OrderList _areaList;
+        private readonly OrderList _regionalList;
+        private readonly TextBlock _regionStatus;
+        private readonly Button _resetRegion;
 
-        // 存储排好序的区域列表
-        public ObservableCollection<string> Areas { get; private set; }
-        // 标记用户是否点击了确定
+        public ObservableCollection<string> Areas { get; }
         public bool IsConfirmed { get; private set; }
 
-        public AreaSorterWindow(List<string> rawAreas)
+        public AreaSorterWindow(List<string> rawAreas) : this(rawAreas, null) { }
+
+        internal AreaSorterWindow(List<SignItem> signs) : this(signs.Select(sign => sign.Area), signs) { }
+
+        private AreaSorterWindow(IEnumerable<string> rawAreas, List<SignItem> signs)
         {
-            // 核心算法复刻：在窗口打开前，先对区域进行智能预排序
-            rawAreas.Sort((a, b) => GetHeuristicScore(a).CompareTo(GetHeuristicScore(b)));
+            Areas = new ObservableCollection<string>(rawAreas.Select(SignSortOrder.AreaKey).Distinct().OrderBy(AreaScore));
+            Title = "调整标识清单顺序 - XYD";
+            Width = Math.Min(signs == null ? 350 : 790, SystemParameters.WorkArea.Width);
+            Height = Math.Min(420, SystemParameters.WorkArea.Height);
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Background = new SolidColorBrush(Color.FromRgb(245, 245, 245));
 
-            // 绑定到 WPF 的动态观察集合
-            Areas = new ObservableCollection<string>(rawAreas);
-            IsConfirmed = false;
+            var root = new DockPanel { Margin = new Thickness(15), Background = Background };
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 15, 0, 0)
+            };
+            var ok = new Button { Content = "确定", Width = 80, Height = 28, Margin = new Thickness(0, 0, 12, 0), IsDefault = true };
+            ok.Click += (sender, args) => { IsConfirmed = true; Close(); };
+            var cancel = new Button { Content = "取消", Width = 80, Height = 28, IsCancel = true };
+            cancel.Click += (sender, args) => Close();
+            buttons.Children.Add(ok);
+            buttons.Children.Add(cancel);
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            root.Children.Add(buttons);
 
-            // 绘制界面
-            InitializeComponent();
+            _areaList = new OrderList("AreaOrderList");
+            _areaList.SetValues(Areas);
+            var areaGroup = new GroupBox { Header = "标识区域", Content = _areaList };
+            if (signs == null)
+            {
+                root.Children.Add(areaGroup);
+                Content = root;
+                return;
+            }
+
+            foreach (var type in SignSortOrder.DefaultInstallTypes(signs.Select(sign => sign.InstallType)))
+                _installTypes.Add(type);
+            _typesByArea = signs.ToLookup(sign => SignSortOrder.AreaKey(sign.Area),
+                sign => SignSortOrder.InstallTypeKey(sign.InstallType), StringComparer.Ordinal);
+
+            var globalList = new OrderList("GlobalInstallOrderList");
+            globalList.SetValues(_installTypes);
+            globalList.OrderChanged += ShowSelectedRegion;
+            _regionalList = new OrderList("RegionalInstallOrderList");
+            _regionalList.OrderChanged += SaveRegionOrder;
+
+            _regionStatus = new TextBlock { Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
+            _resetRegion = new Button
+            {
+                Content = "恢复通用顺序",
+                Height = 28,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            _resetRegion.Click += (sender, args) =>
+            {
+                if (_areaList.SelectedValue is string area)
+                {
+                    _regionalOrders.Remove(area);
+                    ShowSelectedRegion();
+                }
+            };
+            var regionalPanel = new DockPanel { Margin = new Thickness(6) };
+            DockPanel.SetDock(_regionStatus, Dock.Top);
+            DockPanel.SetDock(_resetRegion, Dock.Bottom);
+            regionalPanel.Children.Add(_regionStatus);
+            regionalPanel.Children.Add(_resetRegion);
+            regionalPanel.Children.Add(_regionalList);
+
+            globalList.Margin = new Thickness(6);
+            var tabs = new TabControl();
+            tabs.Items.Add(new TabItem { Header = "通用顺序", Content = globalList });
+            tabs.Items.Add(new TabItem { Header = "区域单独设置", Content = regionalPanel });
+            tabs.SelectedIndex = 0;
+
+            areaGroup.Margin = new Thickness(0, 0, 12, 0);
+            var lists = new Grid();
+            lists.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            lists.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+            var installGroup = new GroupBox { Header = "安装方式", Content = tabs };
+            Grid.SetColumn(installGroup, 1);
+            lists.Children.Add(areaGroup);
+            lists.Children.Add(installGroup);
+            root.Children.Add(lists);
+            Content = root;
+            _areaList.SelectionChanged += ShowSelectedRegion;
+            ShowSelectedRegion();
         }
 
-        // 预置启发式排序权重
-        private int GetHeuristicScore(string name)
+        internal SignSortOrder CreateOrder(IEnumerable<SignItem> signs)
         {
-            string u = name.ToUpper();
-            if (u.Contains("站名")) return 10;
-            if (u.Contains("站房")) return 20;
-            if (u.Contains("地道")) return 30;
-            if (u.Contains("天桥")) return 40;
-            if (u.Contains("站台")) return 50;
+            var regionalOrders = _regionalOrders.ToDictionary(pair => pair.Key, pair => (IEnumerable<string>)pair.Value);
+            return new SignSortOrder(Areas, _installTypes, regionalOrders, signs);
+        }
+
+        private void ShowSelectedRegion()
+        {
+            var area = _areaList.SelectedValue;
+            if (area == null)
+            {
+                _regionalList.SetValues(new ObservableCollection<string>());
+                _regionStatus.Text = "请先选择标识区域。";
+                _resetRegion.IsEnabled = false;
+                return;
+            }
+
+            bool customized = _regionalOrders.TryGetValue(area, out var order);
+            if (!customized)
+            {
+                var types = new HashSet<string>(_typesByArea[area], SignSortOrder.InstallTypeComparer);
+                order = new ObservableCollection<string>(_installTypes.Where(types.Contains));
+            }
+            _regionalList.SetValues(order);
+            UpdateRegionStatus(area, customized);
+        }
+
+        private void SaveRegionOrder()
+        {
+            if (_areaList.SelectedValue is string area)
+            {
+                _regionalOrders[area] = _regionalList.Values;
+                UpdateRegionStatus(area, true);
+            }
+        }
+
+        private void UpdateRegionStatus(string area, bool customized)
+        {
+            _regionStatus.Text = (area.Length == 0 ? "（未填写区域）" : area) + (customized ? " · 单独设置" : " · 使用通用顺序");
+            _resetRegion.IsEnabled = customized;
+        }
+
+        private static int AreaScore(string area)
+        {
+            if (area.Contains("站名")) return 10;
+            if (area.Contains("站房")) return 20;
+            if (area.Contains("地道")) return 30;
+            if (area.Contains("天桥")) return 40;
+            if (area.Contains("站台")) return 50;
             return 90;
         }
 
-        // ==================== WPF 纯代码绘制界面 ====================
-        private void InitializeComponent()
+        private sealed class OrderList : DockPanel
         {
-            // 1. 设置主窗体属性
-            this.Title = "调整大类出表顺序 - XYD";
-            this.Width = 350;
-            this.Height = 400;
-            this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            this.ResizeMode = ResizeMode.NoResize;
-            this.Background = new SolidColorBrush(Color.FromRgb(245, 245, 245)); // 浅灰色底纹
-            this.ShowInTaskbar = false; // 不在 Windows 任务栏显示单独标签
+            private readonly ListBox _list;
+            private readonly Button _up;
+            private readonly Button _down;
 
-            // 2. 创建主网格布局 (Grid)
-            Grid mainGrid = new Grid();
-            mainGrid.Margin = new Thickness(15);
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 列表区占满
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 按钮区自适应
+            internal event Action SelectionChanged;
+            internal event Action OrderChanged;
+            internal ObservableCollection<string> Values { get; private set; }
+            internal string SelectedValue => _list.SelectedItem as string;
 
-            // 3. 创建上半部分布局 (列表 + 上下移动按钮)
-            Grid upperGrid = new Grid();
-            upperGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            upperGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            // 3.1 实例化列表框 (ListBox)
-            _listBox = new ListBox();
-            _listBox.ItemsSource = Areas;
-            _listBox.Margin = new Thickness(0, 0, 15, 0);
-            _listBox.SelectedIndex = 0;
-            _listBox.SelectionChanged += (s, e) => UpdateButtonStates();
-            Grid.SetColumn(_listBox, 0);
-            upperGrid.Children.Add(_listBox);
-
-            // 3.2 实例化右侧上下移动控制面板 (StackPanel)
-            StackPanel btnPanel = new StackPanel();
-            btnPanel.Width = 80;
-            btnPanel.VerticalAlignment = VerticalAlignment.Top;
-
-            _btnUp = new Button { Content = "▲ 上移", Height = 35, Margin = new Thickness(0, 0, 0, 12) };
-            _btnUp.Click += BtnUp_Click;
-
-            _btnDown = new Button { Content = "▼ 下移", Height = 35, Margin = new Thickness(0, 0, 0, 12) };
-            _btnDown.Click += BtnDown_Click;
-
-            btnPanel.Children.Add(_btnUp);
-            btnPanel.Children.Add(_btnDown);
-            Grid.SetColumn(btnPanel, 1);
-            upperGrid.Children.Add(btnPanel);
-
-            Grid.SetRow(upperGrid, 0);
-            mainGrid.Children.Add(upperGrid);
-
-            // 4. 创建底部确定/取消面板 (StackPanel)
-            StackPanel bottomPanel = new StackPanel();
-            bottomPanel.Orientation = Orientation.Horizontal;
-            bottomPanel.HorizontalAlignment = HorizontalAlignment.Right;
-            bottomPanel.Margin = new Thickness(0, 15, 0, 0);
-
-            _btnOk = new Button { Content = "确定", Width = 80, Height = 28, Margin = new Thickness(0, 0, 12, 0), IsDefault = true };
-            _btnOk.Click += (s, e) => { IsConfirmed = true; this.Close(); };
-
-            _btnCancel = new Button { Content = "取消", Width = 80, Height = 28, IsCancel = true };
-            _btnCancel.Click += (s, e) => { this.Close(); };
-
-            bottomPanel.Children.Add(_btnOk);
-            bottomPanel.Children.Add(_btnCancel);
-            Grid.SetRow(bottomPanel, 1);
-            mainGrid.Children.Add(bottomPanel);
-
-            // 5. 将主布局塞入窗体
-            this.Content = mainGrid;
-            UpdateButtonStates();
-        }
-
-        // ==================== 按钮交互逻辑 ====================
-
-        private void BtnUp_Click(object sender, RoutedEventArgs e)
-        {
-            int index = _listBox.SelectedIndex;
-            if (index > 0)
+            internal OrderList(string name)
             {
-                Areas.Move(index, index - 1); // 数据源置换，WPF 界面自动更新
-                _listBox.SelectedIndex = index - 1;
+                _list = new ListBox { Name = name, ItemTemplate = CreateItemTemplate() };
+                _up = new Button { Content = "▲ 上移", Height = 32, Margin = new Thickness(0, 0, 0, 8) };
+                _down = new Button { Content = "▼ 下移", Height = 32 };
+                _up.Click += (sender, args) => Move(-1);
+                _down.Click += (sender, args) => Move(1);
+                _list.SelectionChanged += (sender, args) =>
+                {
+                    UpdateButtons();
+                    SelectionChanged?.Invoke();
+                };
+                var buttons = new StackPanel { Width = 72, Margin = new Thickness(8, 0, 0, 0) };
+                buttons.Children.Add(_up);
+                buttons.Children.Add(_down);
+                SetDock(buttons, Dock.Right);
+                Children.Add(buttons);
+                Children.Add(_list);
+                UpdateButtons();
             }
-        }
 
-        private void BtnDown_Click(object sender, RoutedEventArgs e)
-        {
-            int index = _listBox.SelectedIndex;
-            if (index < Areas.Count - 1)
+            internal void SetValues(ObservableCollection<string> values)
             {
-                Areas.Move(index, index + 1); // 数据源置换
-                _listBox.SelectedIndex = index + 1;
+                if (ReferenceEquals(Values, values)) return;
+                Values = values;
+                _list.ItemsSource = values;
+                _list.SelectedIndex = values.Count == 0 ? -1 : 0;
+                UpdateButtons();
             }
-        }
 
-        // 动态控制按钮状态，比如顶端的行不能再点"上移"
-        private void UpdateButtonStates()
-        {
-            int index = _listBox.SelectedIndex;
-            _btnUp.IsEnabled = index > 0;
-            _btnDown.IsEnabled = index >= 0 && index < Areas.Count - 1;
+            private void Move(int delta)
+            {
+                int from = _list.SelectedIndex;
+                int to = from + delta;
+                if (from < 0 || to < 0 || to >= Values.Count) return;
+                Values.Move(from, to);
+                _list.SelectedIndex = to;
+                _list.ScrollIntoView(_list.SelectedItem);
+                UpdateButtons();
+                OrderChanged?.Invoke();
+            }
+
+            private void UpdateButtons()
+            {
+                int index = _list.SelectedIndex;
+                _up.IsEnabled = index > 0;
+                _down.IsEnabled = index >= 0 && index < _list.Items.Count - 1;
+            }
+
+            private static DataTemplate CreateItemTemplate()
+            {
+                var text = new FrameworkElementFactory(typeof(TextBlock), "OrderLabel");
+                text.SetBinding(TextBlock.TextProperty, new Binding());
+                var template = new DataTemplate { VisualTree = text };
+                var empty = new DataTrigger { Binding = new Binding(), Value = "" };
+                empty.Setters.Add(new Setter(TextBlock.TextProperty, "（未填写）", "OrderLabel"));
+                template.Triggers.Add(empty);
+                return template;
+            }
         }
     }
 }
