@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Autodesk.AutoCAD.Runtime;
 using Autodesk.Windows;
 using Application = Autodesk.AutoCAD.ApplicationServices.Core.Application;
@@ -264,6 +264,9 @@ namespace XYDSignTool
                 CreateButton("批量旋转", "XYD_MRO ", "rotate"),
                 CreateButton("PL 打断", "XYD_PLBREAK ", "plbreak"),
                 CreateButton("批量缩放", "XYD_MSCALE ", "scale"));
+            AddCompactColumn(panelStat,
+                CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"),
+                CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"));
 
             RibbonPanelSource panelImage = CreatePanel(tab, "图片工具");
             AddCompactColumn(panelImage, CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
@@ -378,6 +381,8 @@ namespace XYDSignTool
                 case "XYD_SIGN_MAPPING": return "选择属性块样本，配置清单列映射并保存模板。";
                 case "XYD_TITLEBLOCK_EDIT": return "提取任意图框属性，批量编辑并同步本地电子签。";
                 case "XYD_LINE2PL": return "曲线转 PL 或合并已有 PL；命令行 D 切换保留数据、Z 切换统一高程、F 设置拟合误差。默认不保留数据、顶点统一 Z=0，支持端点容差及多组合并。";
+                case "XYD_PL2HATCH": return "按 PL 的等宽或变宽几何生成实心填充，默认仅填充。按 B 同时生成边线。";
+                case "XYD_CDRSIMPLIFY": return "一键减少导入曲线捕捉点，支持密集 PL、同属性连续短线和平面样条。默认偏差 0.01，框选时按 T 可调整。";
                 case "XYD_PLBREAK": return "无缝打断 PL：默认一点分两段，M 切换多点，两点分三段；保留全部线段、圆弧、宽度及高程，回车确认多点，Esc 取消。";
                 case "XYD_MSCALE": return "各对象绕自身中心缩放。支持倍率、百分比及指定宽高，可锁定宽高比，支持一次撤销。";
                 case "XYD_COST":

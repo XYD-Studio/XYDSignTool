@@ -299,6 +299,9 @@ namespace XYDSignTool
             path.Points.RemoveAt(path.Points.Count - 1); path.Closed = true;
         }
         public static List<PolylinePath> Build(IEnumerable<LineSegmentInput> input, double tolerance)
+            => Build(input, tolerance, null);
+
+        internal static List<PolylinePath> Build(IEnumerable<LineSegmentInput> input, double tolerance, ISet<Point3d> junctions)
         {
             if (double.IsNaN(tolerance) || double.IsInfinity(tolerance) || tolerance < 0) throw new ArgumentException("容差必须是有效非负数字。");
             var result = new List<PolylinePath>();
@@ -332,13 +335,13 @@ namespace XYDSignTool
                         var e = edges[nextEdge]; e.Used = true; bool forward = e.A == node;
                         Append(path, e.Input, forward); node = forward ? e.B : e.A;
                         if (node == start && path.Originals.Count > 1) { Close(path); break; }
-                        if (nodes[node].Edges.Count != 2) break;
+                        if (nodes[node].Edges.Count != 2 || (junctions != null && junctions.Contains(nodes[node].Points[0]))) break;
                         int candidate = nodes[node].Edges.Where(i => !edges[i].Used).DefaultIfEmpty(-1).First();
                         if (candidate < 0) break; nextEdge = candidate;
                     }
                     result.Add(path);
                 };
-                for (int i = 0; i < nodes.Count; i++) if (nodes[i].Edges.Count != 2) foreach (int e in nodes[i].Edges) if (!edges[e].Used) walk(i, e);
+                for (int i = 0; i < nodes.Count; i++) if (nodes[i].Edges.Count != 2 || (junctions != null && junctions.Contains(nodes[i].Points[0]))) foreach (int e in nodes[i].Edges) if (!edges[e].Used) walk(i, e);
                 for (int i = 0; i < edges.Count; i++) if (!edges[i].Used) walk(edges[i].A, i);
             }
             return result;

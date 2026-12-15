@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -156,6 +156,9 @@
     <Compile Include="SignCalculate\StandardSignAdapter.cs" />
     <Compile Include="StatTools\LineToPolylineCommands.cs" />
     <Compile Include="StatTools\PolylineBreakCommands.cs" />
+    <Compile Include="StatTools\CurveEditSelection.cs" />
+    <Compile Include="StatTools\PolylineFillCommands.cs" />
+    <Compile Include="StatTools\CdrSimplifyCommands.cs" />
     <Compile Include="Commands.cs" />
     <Compile Include="SignCalculate\ExcelExporter.cs" />
     <Compile Include="Core\IconFactory.cs" />

@@ -9,7 +9,7 @@ using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace XYDSignTool.Tests
 {
-    public class CurvePolylineTests
+    public partial class CurvePolylineTests
     {
         private static string Results { get { return Path.Combine(Environment.GetEnvironmentVariable("XYD_CURVE_TEST_ROOT"), "artifacts", "curve-regression", "results.txt"); } }
         private static void Check(bool ok, string name) { if (!ok) throw new InvalidOperationException(name); }

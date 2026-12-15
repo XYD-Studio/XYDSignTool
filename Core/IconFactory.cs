@@ -75,6 +75,8 @@ namespace XYDSignTool
                     case "spec": DrawSpecIcon(dc); break;
                     case "linelen": DrawLineLengthIcon(dc); break;
                     case "plbreak": DrawPolylineBreakIcon(dc); break;
+                    case "plfill": DrawPolylineFillIcon(dc); break;
+                    case "cdrsimplify": DrawCurveSimplifyIcon(dc); break;
                     case "findtext": DrawFindTextIcon(dc); break;
                     case "replacetext": DrawReplaceTextIcon(dc); break;
                     case "findsame": DrawFindSameIcon(dc); break;
@@ -204,6 +206,21 @@ namespace XYDSignTool
             dc.DrawEllipse(BrushOf(PanelFill), PenOf(Yellow, 1.6), P(16, 16), 2.5, 2.5);
             dc.DrawLine(RoundPen(Yellow, 1.2), P(14, 7), P(19, 12));
             dc.DrawLine(RoundPen(Yellow, 1.2), P(19, 7), P(14, 12));
+        }
+
+        private static void DrawPolylineFillIcon(DrawingContext dc)
+        {
+            var figure = new PathFigure { StartPoint = P(6, 23), IsClosed = true };
+            figure.Segments.Add(new PolyLineSegment(new[] { P(12.8, 9), P(26, 7), P(25, 14), P(17, 16) }, true));
+            dc.DrawGeometry(BrushOf(Cyan), PenOf(Blue, 1.1), new PathGeometry(new[] { figure }));
+        }
+
+        private static void DrawCurveSimplifyIcon(DrawingContext dc)
+        {
+            DrawPolyline(dc, RoundPen(Green, 1.7), P(6, 23), P(15.5, 10), P(26, 20));
+            dc.DrawEllipse(BrushOf(Yellow), null, P(6, 23), 1.85, 1.85);
+            dc.DrawEllipse(BrushOf(Yellow), null, P(15.5, 10), 1.85, 1.85);
+            dc.DrawEllipse(BrushOf(Yellow), null, P(26, 20), 1.85, 1.85);
         }
 
         private static void DrawFindTextIcon(DrawingContext dc)

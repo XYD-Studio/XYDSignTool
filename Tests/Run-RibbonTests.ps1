@@ -1,10 +1,14 @@
-param([string]$AutoCadRoot = 'D:\Program Files\autodesk\AutoCAD 2024\AutoCAD 2024')
+param([string]$AutoCadRoot = 'D:\Program Files\autodesk\AutoCAD 2024\AutoCAD 2024', [string]$PluginPath)
 $ErrorActionPreference = 'Stop'
 $taskRepo = Split-Path -Parent $PSScriptRoot
 $taskBuild = 'D:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe'
-& $taskBuild (Join-Path $taskRepo 'XYDSignTool.csproj') /t:Build /p:Configuration=Release /p:Platform=x64 "/p:AcadRefDir=$AutoCadRoot" /p:OutputPath=artifacts/ribbon-regression/plugin/ /p:BaseIntermediateOutputPath=artifacts/ribbon-regression/obj-plugin/ /verbosity:minimal /nologo
-if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
-& $taskBuild (Join-Path $PSScriptRoot 'RibbonRegressionTests.csproj') /t:Build "/p:AcadRefDir=$AutoCadRoot" /verbosity:minimal /nologo
+if (-not $PluginPath) {
+    & $taskBuild (Join-Path $taskRepo 'XYDSignTool.csproj') /t:Build /p:Configuration=Release /p:Platform=x64 "/p:AcadRefDir=$AutoCadRoot" /p:OutputPath=artifacts/ribbon-regression/plugin/ /p:BaseIntermediateOutputPath=artifacts/ribbon-regression/obj-plugin/ /verbosity:minimal /nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
+    $PluginPath = Join-Path $taskRepo 'artifacts/ribbon-regression/plugin/XYDSignTool.dll'
+}
+$taskPluginDll = (Resolve-Path -LiteralPath $PluginPath).Path
+& $taskBuild (Join-Path $PSScriptRoot 'RibbonRegressionTests.csproj') /t:Build "/p:AcadRefDir=$AutoCadRoot" "/p:XYDPluginPath=$taskPluginDll" /verbosity:minimal /nologo
 if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
 $taskResults = Join-Path $taskRepo 'artifacts/ribbon-regression/results.txt'
 if (Test-Path -LiteralPath $taskResults) { Remove-Item -LiteralPath $taskResults }
@@ -26,7 +30,7 @@ Y
 "@
 $taskOldTestRoot = $env:XYD_RIBBON_TEST_ROOT
 try {
-    Copy-Item -LiteralPath (Join-Path $taskRepo 'artifacts/ribbon-regression/plugin/XYDSignTool.dll'),(Join-Path $taskRepo 'artifacts/ribbon-regression/harness/RibbonRegressionTests.dll') -Destination $taskStage
+    Copy-Item -LiteralPath $taskPluginDll,(Join-Path $taskRepo 'artifacts/ribbon-regression/harness/RibbonRegressionTests.dll') -Destination $taskStage
     Copy-Item -LiteralPath (Join-Path $taskRepo 'Blocks/XYD_TitleBlocks.dwg') -Destination (Join-Path $taskStage 'input.dwg')
     [IO.File]::WriteAllText((Join-Path $taskStage 'run.scr'), $taskScript + [Environment]::NewLine, [Text.Encoding]::ASCII)
     $env:XYD_RIBBON_TEST_ROOT = $taskRepo

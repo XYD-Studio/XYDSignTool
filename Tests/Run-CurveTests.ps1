@@ -8,7 +8,7 @@ if (-not $PluginPath) {
     $PluginPath = Join-Path $taskRepo 'artifacts/curve-regression/plugin/XYDSignTool.dll'
 }
 $taskPluginDll = (Resolve-Path -LiteralPath $PluginPath).Path
-& $taskBuild (Join-Path $PSScriptRoot 'CurvePolylineTests.csproj') /t:Build "/p:AcadRefDir=$AutoCadRoot" /verbosity:minimal /nologo
+& $taskBuild (Join-Path $PSScriptRoot 'CurvePolylineTests.csproj') /t:Build "/p:AcadRefDir=$AutoCadRoot" "/p:XYDPluginPath=$taskPluginDll" /verbosity:minimal /nologo
 if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
 $taskMutex = [Threading.Mutex]::new($false, 'Local\XYDSignToolCurveRegression')
 if (-not $taskMutex.WaitOne(0)) { $taskMutex.Dispose(); throw 'Another curve regression is using the shared result/settings files.' }
@@ -156,6 +156,43 @@ XYD_BREAK_LOCK
 (sssetfirst nil (ssget "_X" '((410 . "Model"))))
 XYD_PLBREAK
 XYD_BREAK_EMPTY_VERIFY
+XYD_V17_FILL_FIXTURE
+XYD_PL2HATCH
+
+XYD_V17_FILL_VERIFY
+_.U
+XYD_V17_FILL_UNDO
+XYD_PL2HATCH
+B
+XYD_V17_BORDER_VERIFY
+XYD_V17_CDR_FIXTURE
+XYD_CDRSIMPLIFY
+XYD_V17_CDR_VERIFY
+_.U
+XYD_V17_CDR_UNDO
+XYD_V17_TOL_FIXTURE
+XYD_CDRSIMPLIFY
+T
+0.1
+_L
+
+XYD_V17_TOL_VERIFY
+_.U
+XYD_CDRSIMPLIFY
+(command)
+XYD_CDRSIMPLIFY
+_L
+
+XYD_V17_TOL_UNDO
+XYD_CDRSIMPLIFY
+T
+0.1
+_L
+
+XYD_CDRSIMPLIFY
+_L
+
+XYD_V17_REPEAT
 QUIT
 Y
 "@
@@ -177,7 +214,7 @@ try {
     if (-not (Test-Path -LiteralPath $taskResults)) { throw 'No results; see artifacts/curve-regression/console.txt' }
     $taskText = Get-Content -LiteralPath $taskResults -Raw
     Write-Output $taskText
-    if ($taskText -match '(?m)^FAIL\b' -or ([regex]::Matches($taskText, '(?m)^PASS\b')).Count -lt 57) { throw 'Curve regression failed or incomplete' }
+    if ($taskText -match '(?m)^FAIL\b' -or ([regex]::Matches($taskText, '(?m)^PASS\b')).Count -lt 83) { throw 'Curve regression failed or incomplete' }
 } finally {
     $env:XYD_CURVE_TEST_ROOT = $taskOldRoot
     foreach ($taskName in $taskSavedSettings.Keys) {

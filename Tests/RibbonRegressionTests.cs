@@ -4,6 +4,8 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Collections.Specialized;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using Autodesk.AutoCAD.Runtime;
 using Autodesk.Windows;
 
@@ -75,6 +77,13 @@ namespace XYDSignTool.Tests
                 Check(button.Size == RibbonItemSize.Standard && button.ShowText && button.ShowImage && (string)button.CommandParameter == "XYD_PLBREAK ", "break button lost compact layout or command");
                 Check(IconFactory.GetVectorIcon("plbreak") != null, "break icon missing");
                 log.AppendLine("PASS PL break compact icon / label / command is present");
+                var curveCommands = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                    .Where(item => item.Text == "PL 转填充" || item.Text == "CDR 简化").ToArray();
+                Check(curveCommands.Length == 2 && curveCommands.All(item => item.Size == RibbonItemSize.Standard && item.ShowText && item.ShowImage && item.Image != null),
+                    "both new CAD tools have compact icons and labels");
+                Check((string)curveCommands.Single(item => item.Text == "PL 转填充").CommandParameter == "XYD_PL2HATCH " &&
+                    (string)curveCommands.Single(item => item.Text == "CDR 简化").CommandParameter == "XYD_CDRSIMPLIFY ", "new tool commands are bound");
+                log.AppendLine("PASS V1.7 Ribbon commands and icons");
                 var scale = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().Single(b => b.Text == "批量缩放");
                 Check((string)scale.CommandParameter == "XYD_MSCALE " && scale.Size == RibbonItemSize.Standard, "scale command missing");
                 foreach (var row in panel.Items.OfType<RibbonRowPanel>())
@@ -87,6 +96,16 @@ namespace XYDSignTool.Tests
                     if (split != null) foreach (var child in split.Items.OfType<RibbonButton>()) Check(child.Image == null || (child.Image.Width == 16 && child.Image.Height == 16), "menu image size");
                 }
                 log.AppendLine("PASS all small / large / dropdown images sized correctly; scale fits existing column");
+                var help = new HelpWindow();
+                try
+                {
+                    var document = ((DockPanel)help.Content).Children.OfType<FlowDocumentScrollViewer>().Single().Document;
+                    var text = new TextRange(document.ContentStart, document.ContentEnd).Text;
+                    Check(help.Title.Contains("V1.7.1") && text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
+                        text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("21 种纸张"), "current help is incomplete");
+                }
+                finally { help.Close(); }
+                log.AppendLine("PASS V1.7.1 help window version and operation text");
                 log.AppendLine("Assembly=" + typeof(RibbonBuilder).Assembly.FullName);
             }
             catch (System.Exception ex) { log.AppendLine("FAIL " + ex); }
