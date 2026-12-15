@@ -8,11 +8,11 @@ The package uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
 payloads. Missing required resources fail packaging explicitly. Older ignored
 `Installer/Contents` and `bin` resources cannot overwrite these inputs.
 Signature libraries and user mapping profiles are never included in the package.
-The managed assembly version is `1.7.1.0`. The installer version is `1.7.1`.
+The managed assembly version is `1.8.0.0`. The installer version is `1.8.0`.
 
 ## Build
 
-Install the Visual Studio 2022 Desktop development with C++ workload (MSVC v143 and a Windows SDK), the .NET 8 SDK and the .NET Framework targeting packs. Inno Setup 6 is required to compile the installer. Run from the repository root:
+Install the Visual Studio 2022 Desktop development with C++ workload (MSVC v143 and a Windows SDK), the .NET 8 SDK and the .NET Framework targeting packs. To compile the Simplified Chinese installer, the Inno Setup installation must include `Languages/ChineseSimplified.isl`. Run from the repository root:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
@@ -30,7 +30,7 @@ The script builds `Native/XYDImageEmbed.vcxproj` once for x64 and places `XYDIma
 The final installer is written to:
 
 ```text
-Installer\Output\XYD_Toolkit_V1.7.1_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V1.8.0_AutoCAD2018-2026_Setup.exe
 ```
 
 ## SDK Inputs

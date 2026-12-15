@@ -2,15 +2,15 @@
 #define BundleBuildDir "..\Installer\Build\XYDSignTool.bundle"
 #endif
 #ifndef PluginVersion
-#define PluginVersion "1.7.1"
+#define PluginVersion "1.8.0"
 #endif
 #ifndef InstallerVersionLabel
-#define InstallerVersionLabel "V1.7.1"
+#define InstallerVersionLabel "V1.8.0"
 #endif
 
 [Setup]
 AppId={{9B3C2D1A-8F7E-6D5C-4B3A-2F1E0D9C8B7A}
-AppName=XYD Toolkit AutoCAD Plugin
+AppName=XYD 工具集 AutoCAD 插件
 AppVersion={#PluginVersion}
 VersionInfoVersion={#PluginVersion}
 VersionInfoTextVersion={#PluginVersion}.0
@@ -32,9 +32,10 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+ShowLanguageDialog=no
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 Source: "{#BundleBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -251,7 +252,7 @@ begin
   PackagePath := ExpandConstant('{app}\PackageContents.xml');
   if not SaveStringToFile(PackagePath, Xml, False) then
   begin
-    RaiseException('Failed to write PackageContents.xml: ' + PackagePath);
+    RaiseException('无法写入插件配置文件 PackageContents.xml。路径为 ' + PackagePath);
   end;
 end;
 
@@ -262,15 +263,15 @@ begin
 
   CadPage := CreateCustomPage(
     wpSelectDir,
-    'Select AutoCAD versions',
-    'Choose the installed AutoCAD versions that should load XYD Toolkit.');
+    '选择 AutoCAD 版本',
+    '选择需要加载 XYD 工具集的 AutoCAD 版本。');
 
   CadInfoLabel := TNewStaticText.Create(CadPage);
   CadInfoLabel.Parent := CadPage.Surface;
   CadInfoLabel.Left := 0;
   CadInfoLabel.Top := 0;
   CadInfoLabel.Width := CadPage.SurfaceWidth;
-  CadInfoLabel.Caption := 'Detected AutoCAD 2018-2026 installations are selected by default.';
+  CadInfoLabel.Caption := '已默认勾选检测到的 AutoCAD 2018–2026 版本。';
 
   CadChecks := TNewCheckListBox.Create(CadPage);
   CadChecks.Parent := CadPage.Surface;
@@ -291,7 +292,7 @@ begin
 
   if DetectedCadCount = 0 then
   begin
-    CadInfoLabel.Caption := 'No AutoCAD 2018-2026 installation was detected. Select versions manually.';
+    CadInfoLabel.Caption := '未检测到 AutoCAD 2018–2026，请手动选择版本。';
     AddAllVersionsForManualSelection();
   end;
 end;
@@ -316,7 +317,7 @@ begin
   Result := '';
   if IsAutoCADRunning() then
   begin
-    Result := 'AutoCAD is running. Close all AutoCAD windows, then click Install again.';
+    Result := 'AutoCAD 正在运行。请关闭所有 AutoCAD 窗口，然后重新点击“安装”。';
   end;
 end;
 
@@ -331,13 +332,13 @@ begin
   if DirExists(ProgramFilesBundle) then
   begin
     if not DelTree(ProgramFilesBundle, True, True, True) then
-      RaiseException('Unable to remove the previous plug-in from: ' + ProgramFilesBundle);
+      RaiseException('无法移除旧版插件。路径为 ' + ProgramFilesBundle);
   end;
 
   if DirExists(ProgramDataBundle) then
   begin
     if not DelTree(ProgramDataBundle, True, True, True) then
-      RaiseException('Unable to replace the previous plug-in in: ' + ProgramDataBundle);
+      RaiseException('无法替换旧版插件。路径为 ' + ProgramDataBundle);
   end;
 end;
 
@@ -348,7 +349,7 @@ begin
   begin
     if not IsAnyYearSelected() then
     begin
-      MsgBox('Select at least one AutoCAD version.', mbError, MB_OK);
+      MsgBox('请至少选择一个 AutoCAD 版本。', mbError, MB_OK);
       Result := False;
     end;
   end;
@@ -366,8 +367,8 @@ begin
     WriteSelectedPackageContents();
     if not WizardSilent() then
     begin
-      MsgBox('XYD Toolkit installation is complete.' + #13#10 + #13#10 +
-        'Restart AutoCAD. If the ribbon tab does not appear, run command XYD_UI.',
+      MsgBox('XYD 工具集已安装完成。' + #13#10 + #13#10 +
+        '请重新启动 AutoCAD。如果未显示 XYD 工具集选项卡，请运行 XYD_UI 命令。',
         mbInformation, MB_OK);
     end;
   end;

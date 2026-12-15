@@ -66,6 +66,12 @@ namespace XYDSignTool.Tests
                 Check(ribbon.ActiveTab == ribbon.Tabs[2] && ribbon.Tabs.Count == 3, "active XYD tab was lost on replacement");
                 Check(ribbon.Tabs[0] == cad && ribbon.Tabs[1] == tarch && cad.IsVisible && tarch.IsVisible, "other toolbars were hidden");
                 log.AppendLine("PASS explicit refresh activates XYD; automatic repair retains its selection");
+                var library = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "图库中心").Source;
+                var frames = library.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonSplitButton>()
+                    .Single(item => item.Text == "标准图框");
+                Check(frames.Items.OfType<RibbonButton>().Select(item => item.Text)
+                    .SequenceEqual(new[] { "A1 系列", "A2 系列", "A3 系列", "A0 系列", "封面系列", "A4 图框" }),
+                    "standard frames are organized by family");
                 var signs = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "标识系统算量").Source;
                 var signCommands = signs.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Select(item => ((string)item.CommandParameter).Trim()).ToList();
@@ -84,6 +90,14 @@ namespace XYDSignTool.Tests
                 Check((string)curveCommands.Single(item => item.Text == "PL 转填充").CommandParameter == "XYD_PL2HATCH " &&
                     (string)curveCommands.Single(item => item.Text == "CDR 简化").CommandParameter == "XYD_CDRSIMPLIFY ", "new tool commands are bound");
                 log.AppendLine("PASS V1.7 Ribbon commands and icons");
+                var color = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                    .Single(item => item.Text == "批量改色");
+                Check((string)color.CommandParameter == "XYD_SETCOLOR " && color.Size == RibbonItemSize.Standard &&
+                    color.ShowText && color.ShowImage && color.Image != null, "batch color Ribbon entry");
+                var unlock = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                    .Single(item => item.Text == "解锁块图层");
+                Check((string)unlock.CommandParameter == "XYD_UNLOCKBLOCKLAYERS " && unlock.Size == RibbonItemSize.Standard &&
+                    unlock.ShowText && unlock.ShowImage && unlock.Image != null, "block layer unlock Ribbon entry");
                 var scale = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().Single(b => b.Text == "批量缩放");
                 Check((string)scale.CommandParameter == "XYD_MSCALE " && scale.Size == RibbonItemSize.Standard, "scale command missing");
                 foreach (var row in panel.Items.OfType<RibbonRowPanel>())
@@ -101,11 +115,16 @@ namespace XYDSignTool.Tests
                 {
                     var document = ((DockPanel)help.Content).Children.OfType<FlowDocumentScrollViewer>().Single().Document;
                     var text = new TextRange(document.ContentStart, document.ContentEnd).Text;
-                    Check(help.Title.Contains("V1.7.1") && text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
-                        text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("21 种纸张"), "current help is incomplete");
+                    Check(help.Title.Contains("V" + typeof(HelpWindow).Assembly.GetName().Version.ToString(3)) &&
+                        text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
+                        text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("21 种纸张") &&
+                        text.Contains("XYD_SETCOLOR") && text.Contains("共享块定义") && text.Contains("唯一的非 0 图层") &&
+                        text.Contains("块内位于锁定图层的实体和属性也会改色") && text.Contains("在锁定图层上时整块跳过") &&
+                        text.Contains("修改 X 比例，Y 和 Z 会同步缩放") && text.Contains("可见文字高度为 2.5"),
+                        "current help is incomplete");
                 }
                 finally { help.Close(); }
-                log.AppendLine("PASS V1.7.1 help window version and operation text");
+                log.AppendLine("PASS help window matches the assembly version and documents current behavior");
                 log.AppendLine("Assembly=" + typeof(RibbonBuilder).Assembly.FullName);
             }
             catch (System.Exception ex) { log.AppendLine("FAIL " + ex); }

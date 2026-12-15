@@ -42,7 +42,7 @@ namespace XYDSignTool.Tests
             string library = Path.Combine(root, "Blocks", "XYD_TitleBlocks.dwg");
             string signs = Path.Combine(root, "Blocks", "XYD_Blocks.dwg");
             Run("renamed signs, bilingual rows, count, writeback and explosion protection", () => VerifyV16Signs(signs, output));
-            Run("22 dynamic frame entries without PAGESIZE, dimensions, grips and save/reopen", () => VerifyV16Frames(library, output));
+            Run("27 native frame states, six shared cover sizes, visible text grips and save/reopen", () => VerifyV16Frames(library, output));
             Run("21 injected media, 1 mm margins and representative PDFs", () => VerifyV16PlotMedia(root, library, output));
             Run("prefix/suffix opt-in, filename collision and explicit directory writeback", () => VerifyV16Affixes(output));
             Run("CAD sign and directory table break settings survive reopening", () => VerifyTableBreaks(output));
@@ -109,6 +109,125 @@ namespace XYDSignTool.Tests
 
         private static ObjectId _lockedFixture;
         private static ObjectId _legacyFixture;
+        private static ObjectId[] _blockLayers;
+        private static ObjectId _unrelatedLayer;
+
+        [CommandMethod("XYD_V16_BLOCK_LAYER_FIXTURE")]
+        public void CreateBlockLayerFixture()
+        {
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            Check(Path.GetFileName(doc.Name) == "test-input.dwg", "scratch drawing expected");
+            var db = doc.Database;
+            var id = CreateFrame(db, "XYD_LAYER_TEST", new Dictionary<string, string> { ["DRAWTITLE"] = "测试" });
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var layers = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForWrite);
+                ObjectId AddLayer(string name)
+                {
+                    var layer = new LayerTableRecord { Name = name };
+                    layers.Add(layer);
+                    tr.AddNewlyCreatedDBObject(layer, true);
+                    return layer.ObjectId;
+                }
+                _blockLayers = new[] { AddLayer("XYD_QA_Parent"), AddLayer("XYD_QA_Attribute"),
+                    AddLayer("XYD_QA_Nested"), AddLayer("XYD_QA_Geometry") };
+                _unrelatedLayer = AddLayer("XYD_QA_Unrelated");
+                var parent = (BlockReference)tr.GetObject(id, OpenMode.ForWrite);
+                parent.LayerId = _blockLayers[0];
+                var attribute = (AttributeReference)tr.GetObject(parent.AttributeCollection.Cast<ObjectId>().Single(), OpenMode.ForWrite);
+                attribute.LayerId = _blockLayers[1];
+                var table = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForWrite);
+                var nested = new BlockTableRecord { Name = "XYD_NESTED_LAYER_TEST" };
+                table.Add(nested);
+                tr.AddNewlyCreatedDBObject(nested, true);
+                var line = new Line(Point3d.Origin, new Point3d(10, 10, 0)) { LayerId = _blockLayers[3] };
+                nested.AppendEntity(line);
+                tr.AddNewlyCreatedDBObject(line, true);
+                var definition = (BlockTableRecord)tr.GetObject(parent.BlockTableRecord, OpenMode.ForWrite);
+                var reference = new BlockReference(Point3d.Origin, nested.ObjectId) { LayerId = _blockLayers[2] };
+                definition.AppendEntity(reference);
+                tr.AddNewlyCreatedDBObject(reference, true);
+                foreach (ObjectId layer in _blockLayers.Concat(new[] { _unrelatedLayer }))
+                    ((LayerTableRecord)tr.GetObject(layer, OpenMode.ForWrite)).IsLocked = true;
+                tr.Commit();
+            }
+            doc.Editor.SetImpliedSelection(new[] { id });
+        }
+
+        [CommandMethod("XYD_V16_BLOCK_LAYER_CHECK", CommandFlags.NoUndoMarker)]
+        public void CheckLayersUnlocked() => VerifyBlockLayers(false);
+
+        [CommandMethod("XYD_V16_BLOCK_LAYER_UNDO", CommandFlags.NoUndoMarker)]
+        public void CheckLayersRestored()
+        {
+            VerifyBlockLayers(true);
+            var output = Environment.GetEnvironmentVariable("XYD_V16_TEST_OUTPUT");
+            File.WriteAllText(Path.Combine(output, "block-layers.txt"), "PASS unlock block, attribute and nested layers, skip unrelated layer and undo");
+        }
+
+        private static void VerifyBlockLayers(bool locked)
+        {
+            var db = Application.DocumentManager.MdiActiveDocument.Database;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                foreach (var id in _blockLayers)
+                    Check(((LayerTableRecord)tr.GetObject(id, OpenMode.ForRead)).IsLocked == locked, "block layer state");
+                Check(((LayerTableRecord)tr.GetObject(_unrelatedLayer, OpenMode.ForRead)).IsLocked, "unrelated layer stays locked");
+            }
+        }
+
+        [CommandMethod("XYD_V16_ROTATED_FRAME")]
+        public void InsertRotatedFrame()
+        {
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            Check(Path.GetFileName(doc.Name) == "test-input.dwg", "scratch drawing expected");
+            var db = doc.Database;
+            var oldUcs = doc.Editor.CurrentUserCoordinateSystem;
+            var ucs = Matrix3d.Displacement(new Vector3d(240, -80, 10)) *
+                      Matrix3d.Rotation(0.37, Vector3d.ZAxis, Point3d.Origin);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var styles = (TextStyleTable)tr.GetObject(db.TextStyleTableId, OpenMode.ForWrite);
+                var legacyStyle = new TextStyleTableRecord { Name = "MyTitleBlockStyle", FileName = "arial.ttf", ObliquingAngle = 0.31 };
+                styles.Add(legacyStyle);
+                tr.AddNewlyCreatedDBObject(legacyStyle, true);
+                tr.Commit();
+            }
+            try
+            {
+                doc.Editor.CurrentUserCoordinateSystem = ucs;
+                BlockManager.InsertBlockFromLibrary("XYD-TITLEBLOCK_A2+0.25");
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var space = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                    var inserts = space.Cast<ObjectId>().Select(id => tr.GetObject(id, OpenMode.ForRead)).OfType<BlockReference>();
+                    Point3d expected = new Point3d(3000, 400, 0).TransformBy(ucs);
+                    var frame = inserts.Single(block => block.Position.DistanceTo(expected) < 1e-7);
+                    var definition = (BlockTableRecord)tr.GetObject(frame.DynamicBlockTableRecord, OpenMode.ForRead);
+                    Check(definition.BlockScaling == BlockScaling.Uniform, "native frame only allows uniform scaling");
+                    var template = definition.Cast<ObjectId>().Select(id => tr.GetObject(id, OpenMode.ForRead)).OfType<AttributeDefinition>()
+                        .ToDictionary(attribute => attribute.Tag);
+                    Vector3d edge = Vector3d.XAxis.TransformBy(frame.BlockTransform).GetNormal();
+                    Check(edge.IsEqualTo(Vector3d.XAxis.TransformBy(ucs).GetNormal()), "frame follows the current UCS axis");
+                    Check(frame.AttributeCollection.Count == 3, "all frame attributes were attached");
+                    foreach (ObjectId id in frame.AttributeCollection)
+                    {
+                        var attr = (AttributeReference)tr.GetObject(id, OpenMode.ForRead);
+                        var baseline = Vector3d.XAxis.RotateBy(attr.Rotation, Vector3d.ZAxis)
+                            .TransformBy(Matrix3d.PlaneToWorld(attr.Normal)).GetNormal();
+                        var style = (TextStyleTableRecord)tr.GetObject(attr.TextStyleId, OpenMode.ForRead);
+                        Check(baseline.IsEqualTo(edge) && Math.Abs(attr.Oblique) < 1e-8 && Math.Abs(style.ObliquingAngle) < 1e-8,
+                            "attribute remains upright and parallel to the frame " + attr.Tag);
+                        Check(AttributeAnchor(attr).DistanceTo(template[attr.Tag].AlignmentPoint.TransformBy(frame.BlockTransform)) < 1e-7,
+                            "attribute stays anchored to its position in the frame " + attr.Tag);
+                    }
+                    Check(doc.Editor.CurrentUserCoordinateSystem.IsEqualTo(ucs), "insertion keeps the drawing UCS");
+                }
+                string output = Environment.GetEnvironmentVariable("XYD_V16_TEST_OUTPUT");
+                File.WriteAllText(Path.Combine(output, "rotated-frame.txt"), "PASS rotated UCS, frame and text have aligned axes and anchors");
+            }
+            finally { doc.Editor.CurrentUserCoordinateSystem = oldUcs; }
+        }
 
         [CommandMethod("XYD_V16_INSERT_FRAME")]
         public void InsertV16Frame()
@@ -119,6 +238,9 @@ namespace XYDSignTool.Tests
             var frame = TitleBlockExtractor.ScanDatabase(doc.Database, doc.Name).Single(item => item.PageSizeFromDynamicBlock);
             Check(frame.PageSize == "A1+0.5" && Math.Abs(frame.MaxPt.X - frame.MinPt.X - 1261) < .01,
                 "the public insertion route selects the correct native visibility state");
+            using (var tr = doc.Database.TransactionManager.StartTransaction())
+                Check(((BlockReference)tr.GetObject(frame.ObjId, OpenMode.ForRead)).Layer == "MyTitleBlock",
+                    "built-in frame uses its source library layer");
             var output = Environment.GetEnvironmentVariable("XYD_V16_TEST_OUTPUT");
             File.WriteAllText(Path.Combine(output, "frame-insert.txt"), "PASS built-in frame insertion");
         }
@@ -133,6 +255,7 @@ namespace XYDSignTool.Tests
             using (var tr = doc.Database.TransactionManager.StartTransaction())
             {
                 var block = (BlockReference)tr.GetObject(_lockedFixture, OpenMode.ForRead);
+                Check(block.Layer == "XYD-Style", "built-in sign uses its original library layer");
                 var definition = (BlockTableRecord)tr.GetObject(block.DynamicBlockTableRecord, OpenMode.ForWrite);
                 definition.Explodable = true;
                 foreach (ObjectId anonymous in definition.GetAnonymousBlockIds())
@@ -188,7 +311,7 @@ namespace XYDSignTool.Tests
 
         private static void VerifyV16Signs(string library, string output)
         {
-            const string original = "XYD-SIGNBLOCK_DYNAMIC";
+            const string original = "XYD-SIGNBLOCK_DYNAMIC_1TO1";
             const string renamed = "改名后的动态图块";
             var flags = BindingFlags.NonPublic | BindingFlags.Static;
             var protect = typeof(SignExtractor).GetMethod("ProtectLocalSigns", flags);
@@ -204,6 +327,18 @@ namespace XYDSignTool.Tests
                     var block = (BlockReference)tr.GetObject(dynamicId, OpenMode.ForRead);
                     var definition = (BlockTableRecord)tr.GetObject(block.DynamicBlockTableRecord, OpenMode.ForWrite);
                     Check(!definition.Explodable && definition.Name == original, "library dynamic definition is protected");
+                    Check(definition.BlockScaling == BlockScaling.Uniform &&
+                          ((BlockTableRecord)tr.GetObject(block.BlockTableRecord, OpenMode.ForRead)).BlockScaling == BlockScaling.Uniform,
+                        "normal and anonymous sign definitions enforce uniform scaling");
+                    Check(block.ScaleFactors.X == 300 && block.ScaleFactors.Y == 300 && block.ScaleFactors.Z == 300,
+                        "library sample sizes use a scale of 300");
+                    foreach (ObjectId id in definition)
+                    {
+                        var entity = tr.GetObject(id, OpenMode.ForRead);
+                        if (entity is MText mtext) Check(Math.Abs(mtext.TextHeight - 2.5) < 1e-8, "1:1 fixed label height");
+                        if (entity is AttributeDefinition text && !text.Invisible)
+                            Check(Math.Abs(text.Height - 2.5) < 1e-8, "1:1 visible attribute height");
+                    }
                     definition.Name = renamed;
                     definition.Explodable = true;
                     tr.Commit();
@@ -245,7 +380,15 @@ namespace XYDSignTool.Tests
             var set = frameType.GetMethod("SetPaper", flags);
             var import = typeof(BlockManager).GetMethod("ImportBlockDefinition", flags);
             var file = Path.Combine(output, "all-frames.dwg");
-            var dims = new Dictionary<string, Point2d>(V16Paper) { ["A2封面"] = V16Paper["A2"] };
+            var dims = new Dictionary<string, Point2d>(V16Paper)
+            {
+                ["A2封面"] = V16Paper["A2"],
+                ["A4竖向封面"] = new Point2d(210, 297),
+                ["A4横向封面"] = new Point2d(297, 210),
+                ["A3横向封面"] = V16Paper["A3"],
+                ["A1横向封面"] = V16Paper["A1"],
+                ["A0横向封面"] = V16Paper["A0"]
+            };
             var savedAttributes = new Dictionary<Handle, (Point3d Anchor, string Text)>();
             var insertionPoints = new Dictionary<string, Point3d>();
             using (var db = new Database(true, true))
@@ -256,6 +399,8 @@ namespace XYDSignTool.Tests
                     object[] mapped = { "XYD-TITLEBLOCK_" + pair.Key, null, null };
                     Check((bool)map.Invoke(null, mapped), "entry " + pair.Key);
                     string definition = (string)mapped[1], token = (string)mapped[2];
+                    bool isCover = pair.Key.EndsWith("封面", StringComparison.Ordinal);
+                    if (isCover) Check(definition == "XYD-TITLEBLOCK_COVER_V16_R4", "one shared cover definition");
                     object[] args = { db, library, definition, DuplicateRecordCloning.Ignore, null };
                     Check((bool)import.Invoke(null, args), "import " + pair.Key + " " + args[4]);
                     var insertion = new Point3d(position++ * 3000, 0, 0);
@@ -272,12 +417,13 @@ namespace XYDSignTool.Tests
                         Check(properties.All(prop => !prop.PropertyName.StartsWith("XYD_PAGESIZE", StringComparison.OrdinalIgnoreCase)),
                             "no PAGESIZE text grip " + pair.Key);
                         var block = (BlockTableRecord)tr.GetObject(insert.DynamicBlockTableRecord, OpenMode.ForRead);
+                        Check(block.BlockScaling == BlockScaling.Uniform, "uniform scale enforced " + pair.Key);
                         Check(block.Cast<ObjectId>().Select(child => tr.GetObject(child, OpenMode.ForRead)).OfType<AttributeDefinition>()
                             .All(attribute => !attribute.Tag.Equals("PAGESIZE", StringComparison.OrdinalIgnoreCase)),
                             "no PAGESIZE definition " + pair.Key);
                         var tags = insert.AttributeCollection.Cast<ObjectId>().Select(attributeId =>
                             ((AttributeReference)tr.GetObject(attributeId, OpenMode.ForRead)).Tag);
-                        var expectedTags = pair.Key == "A2封面" ? new[] { "DRAWNUM", "DRAWTITLE" } : new[] { "DRAWNUM", "DRAWTITLE", "DRAWSCALE" };
+                        var expectedTags = isCover ? new[] { "DRAWNUM", "DRAWTITLE" } : new[] { "DRAWNUM", "DRAWTITLE", "DRAWSCALE" };
                         Check(new HashSet<string>(tags, StringComparer.OrdinalIgnoreCase).SetEquals(expectedTags),
                             "only title block text attributes " + pair.Key);
                         var positions = new List<(ObjectId Id, Point3d Before, string Text, double Delta)>();
@@ -287,6 +433,7 @@ namespace XYDSignTool.Tests
                             var move = properties.FirstOrDefault(prop => prop.PropertyName.StartsWith("XYD_" + attribute.Tag, StringComparison.Ordinal) &&
                                 prop.PropertyName.EndsWith("X", StringComparison.OrdinalIgnoreCase) && !prop.ReadOnly);
                             Check(move != null, "independent grip " + attribute.Tag + " " + pair.Key);
+                            Check(move.VisibleInCurrentVisibilityState, "active text grip " + attribute.Tag + " " + pair.Key);
                             double delta = (positions.Count + 1) * 15.0;
                             positions.Add((attributeId, AttributeAnchor(attribute), attribute.TextString, delta));
                             move.Value = Convert.ToDouble(move.Value) + delta;
@@ -311,12 +458,13 @@ namespace XYDSignTool.Tests
                 db.SaveAs(file, DwgVersion.AC1032);
             }
             var records = TitleBlockExtractor.ScanExternalDwg(file, true, out int ignored);
-            Check(ignored == 0 && records.Count == 22, "all 22 frames reopen and are recognized: " + records.Count);
+            Check(ignored == 0 && records.Count == dims.Count, "all frame states reopen and are recognized: " + records.Count);
             foreach (var record in records)
             {
                 var expected = dims[record.DrawTitle];
                 var insertion = insertionPoints[record.DrawTitle];
-                Check(record.PageSizeFromDynamicBlock && record.PageSize == (record.DrawTitle == "A2封面" ? "A2" : record.DrawTitle) &&
+                var paper = record.DrawTitle.EndsWith("封面", StringComparison.Ordinal) ? record.DrawTitle.Substring(0, 2) : record.DrawTitle;
+                Check(record.PageSizeFromDynamicBlock && record.PageSize == paper &&
                     Math.Abs(record.MaxPt.X - insertion.X) < .01 && Math.Abs(record.MinPt.Y - insertion.Y) < .01 &&
                     Math.Abs(record.MaxPt.X - record.MinPt.X - expected.X) < .01 &&
                     Math.Abs(record.MaxPt.Y - record.MinPt.Y - expected.Y) < .01, "paper state and exact outline " + record.DrawTitle +
@@ -336,11 +484,13 @@ namespace XYDSignTool.Tests
                             "adjusted attribute position and value survive reopening " + attr.Tag);
                     }
                     var table = (BlockTable)tr.GetObject(reopened.BlockTableId, OpenMode.ForRead);
-                    var previous = (BlockTableRecord)tr.GetObject(table["XYD-TITLEBLOCK_A1_V16_R2"], OpenMode.ForWrite);
-                    previous.Name = "XYD-TITLEBLOCK_A1_V16";
+                    var previous = (BlockTableRecord)tr.GetObject(table["XYD-TITLEBLOCK_A1_V16_R4"], OpenMode.ForWrite);
+                    previous.Name = "XYD-TITLEBLOCK_A1_V16_R3";
                     tr.Commit();
                 }
-                var priorFrame = TitleBlockExtractor.ScanDatabase(reopened, file).Single(frame => frame.DrawTitle == "A1+0.5");
+                var nonCovers = TitleBlockExtractor.ScanDatabase(reopened, file);
+                Check(nonCovers.Count == V16Paper.Count, "exclude all native cover sizes");
+                var priorFrame = nonCovers.Single(frame => frame.DrawTitle == "A1+0.5");
                 Check(priorFrame.PageSizeFromDynamicBlock && priorFrame.PageSize == "A1+0.5",
                     "previously inserted dynamic family still resolves its active state");
             }

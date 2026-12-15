@@ -13,7 +13,9 @@ namespace XYDSignTool
 {
     internal static class SignBlockSchema
     {
-        internal const string Definition = "XYD-SIGNBLOCK_DYNAMIC";
+        internal const string Definition = "XYD-SIGNBLOCK_DYNAMIC_1TO1";
+        internal const double DefaultInsertionScale = 300.0;
+        private const string PreviousDefinition = "XYD-SIGNBLOCK_DYNAMIC";
         internal const string Visibility = "可见性";
         internal const string CountTag = "--XYDISCOUNT";
         internal const string Prefix = "XYD-SIGNBLOCK_";
@@ -21,7 +23,8 @@ namespace XYDSignTool
         internal static bool TryClassify(BlockReference block, string name, IDictionary<string, string> tags,
             out string state, out bool bilingual)
         {
-            bool knownDynamic = name.Equals(Definition, StringComparison.OrdinalIgnoreCase);
+            bool knownDynamic = name.Equals(Definition, StringComparison.OrdinalIgnoreCase) ||
+                                name.Equals(PreviousDefinition, StringComparison.OrdinalIgnoreCase);
             bool hasDynamicTags = false;
             if (!knownDynamic)
                 foreach (char key in "ADEFG")

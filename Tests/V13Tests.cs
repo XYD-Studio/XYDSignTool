@@ -63,7 +63,15 @@ namespace XYDSignTool.Tests
                 var items = SignExtractor.ExtractFromDatabase(Application.DocumentManager.MdiActiveDocument.Database);
                 Check(items.Count == 6 && items.Select(i => i.ObjId).Distinct().Count() == 5 &&
                       items.Select(i => i.SourceRecord.SignState).Distinct().Count() == 5 &&
-                      items.All(i => i.BlockName == "XYD-SIGNBLOCK_DYNAMIC" && i.IsCount == "是"), "five insertion entries initialize state and attributes");
+                      items.All(i => i.BlockName == "XYD-SIGNBLOCK_DYNAMIC_1TO1" && i.IsCount == "是"), "five insertion entries initialize state and attributes");
+                var db = Application.DocumentManager.MdiActiveDocument.Database;
+                using (var tr = db.TransactionManager.StartTransaction())
+                    foreach (ObjectId id in items.Select(i => i.ObjId).Distinct())
+                    {
+                        var block = (BlockReference)tr.GetObject(id, OpenMode.ForRead);
+                        var scale = block.ScaleFactors;
+                        Check(scale.X == 300 && scale.Y == 300 && scale.Z == 300, "default XYZ scale is 300");
+                    }
                 File.AppendAllText(file, "PASS native five sign insertion entries share one definition\n");
             }
             catch (System.Exception ex) { File.AppendAllText(file, "FAIL " + ex + "\n"); }
@@ -128,7 +136,7 @@ namespace XYDSignTool.Tests
                 var block = new BlockReference(position ?? (transformed ? new Point3d(30, 20, 0) : Point3d.Origin), def) { Rotation = transformed ? .3 : 0, ScaleFactors = new Scale3d(transformed ? 2 : 1) }; target.AppendEntity(block); tr.AddNewlyCreatedDBObject(block, true);
                 foreach (ObjectId id in (BlockTableRecord)tr.GetObject(def, OpenMode.ForRead))
                 {
-                    var a = tr.GetObject(id, OpenMode.ForRead) as AttributeDefinition; if (a == null) continue;
+                    var a = tr.GetObject(id, OpenMode.ForRead) as AttributeDefinition; if (a == null || a.Constant) continue;
                     var r = new AttributeReference(); r.SetAttributeFromBlock(a, block.BlockTransform); r.TextString = attrs.ContainsKey(a.Tag) ? attrs[a.Tag] : a.TextString; block.AttributeCollection.AppendAttribute(r); tr.AddNewlyCreatedDBObject(r, true);
                 }
                 tr.Commit(); return block.ObjectId;
@@ -596,7 +604,7 @@ namespace XYDSignTool.Tests
 
         private static void TestDynamicSigns()
         {
-            const string unified = "XYD-SIGNBLOCK_DYNAMIC";
+            const string unified = "XYD-SIGNBLOCK_DYNAMIC_1TO1";
             string file = Path.Combine(Root, "artifacts", "v13-tests", "dynamic-signs.dwg");
             File.Copy(Path.Combine(Root, "Blocks", "XYD_Blocks.dwg"), file, true);
             using (var db = new Database(false, true))

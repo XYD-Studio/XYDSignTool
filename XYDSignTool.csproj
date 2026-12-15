@@ -127,6 +127,7 @@
     <Compile Include="Core\HelpCommands.cs" />
     <Compile Include="Core\HelpWindow.cs" />
     <Compile Include="StatTools\BlockStatisticsCommands.cs" />
+    <Compile Include="StatTools\BlockLayerUnlockCommands.cs" />
     <Compile Include="StatTools\AutoNumberCommands.cs" />
     <Compile Include="StatTools\AutoNumberingService.cs" />
     <Compile Include="StatTools\AutoNumberPreviewWindow.cs" />
@@ -137,6 +138,7 @@
     <Compile Include="StatTools\FindSameWindow.cs" />
     <Compile Include="StatTools\ObjectRotationCommands.cs" />
     <Compile Include="StatTools\ObjectScaleCommands.cs" />
+    <Compile Include="StatTools\ObjectColorCommands.cs" />
     <Compile Include="BatchTools\BatchPlotSession.cs" />
     <Compile Include="StatTools\TextReplaceCommands.cs" />
     <Compile Include="StatTools\TextReplaceWindow.cs" />

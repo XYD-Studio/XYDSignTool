@@ -204,27 +204,11 @@ namespace XYDSignTool
             dropSign.Items.Add(CreateButton("G 型标识", "XYD_INS:G型", "block"));
 
             RibbonSplitButton dropFrame = CreateSplitButton("标准图框", "frame");
-            dropFrame.Items.Add(CreateButton("A0 横向图框", "XYD_INS:XYD-TITLEBLOCK_A0", "frame"));
-            dropFrame.Items.Add(CreateButton("A0+0.25 横向图框", "XYD_INS:XYD-TITLEBLOCK_A0+0.25", "frame"));
-            dropFrame.Items.Add(CreateButton("A0+0.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A0+0.5", "frame"));
-            dropFrame.Items.Add(CreateButton("A1 横向图框", "XYD_INS:XYD-TITLEBLOCK_A1", "frame"));
-            dropFrame.Items.Add(CreateButton("A1+0.25 横向图框", "XYD_INS:XYD-TITLEBLOCK_A1+0.25", "frame"));
-            dropFrame.Items.Add(CreateButton("A1+0.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A1+0.5", "frame"));
-            dropFrame.Items.Add(CreateButton("A1+0.75 横向图框", "XYD_INS:XYD-TITLEBLOCK_A1+0.75", "frame"));
-            dropFrame.Items.Add(CreateButton("A1+1 横向图框", "XYD_INS:XYD-TITLEBLOCK_A1+1", "frame"));
-            dropFrame.Items.Add(CreateButton("A2 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2", "frame"));
-            dropFrame.Items.Add(CreateButton("A2 封面图框", "XYD_INS:XYD-TITLEBLOCK_A2封面", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+0.25 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+0.25", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+0.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+0.5", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+0.75 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+0.75", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+1 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+1", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+1.25 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+1.25", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+1.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+1.5", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+1.75 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+1.75", "frame"));
-            dropFrame.Items.Add(CreateButton("A2+2 横向图框", "XYD_INS:XYD-TITLEBLOCK_A2+2", "frame"));
-            dropFrame.Items.Add(CreateButton("A3 横向图框", "XYD_INS:XYD-TITLEBLOCK_A3", "frame"));
-            dropFrame.Items.Add(CreateButton("A3+0.25 自定义图框", "XYD_INS:XYD-TITLEBLOCK_A3+0.25", "frame"));
-            dropFrame.Items.Add(CreateButton("A3+0.5 横向图框", "XYD_INS:XYD-TITLEBLOCK_A3+0.5", "frame"));
+            dropFrame.Items.Add(CreateButton("A1 系列", "XYD_INS:XYD-TITLEBLOCK_A1", "frame"));
+            dropFrame.Items.Add(CreateButton("A2 系列", "XYD_INS:XYD-TITLEBLOCK_A2", "frame"));
+            dropFrame.Items.Add(CreateButton("A3 系列", "XYD_INS:XYD-TITLEBLOCK_A3", "frame"));
+            dropFrame.Items.Add(CreateButton("A0 系列", "XYD_INS:XYD-TITLEBLOCK_A0", "frame"));
+            dropFrame.Items.Add(CreateButton("封面系列", "XYD_INS:XYD-TITLEBLOCK_COVER", "frame"));
             dropFrame.Items.Add(CreateButton("A4 图框", "XYD_INS:XYD-TITLEBLOCK_A4", "frame"));
             AddCompactColumn(panelLib, dropSign, dropFrame,
                 CreateButton("自定义图库", "XYD_CUSTOMBLOCKS ", "block", "添加自定义图块"));
@@ -266,7 +250,9 @@ namespace XYDSignTool
                 CreateButton("批量缩放", "XYD_MSCALE ", "scale"));
             AddCompactColumn(panelStat,
                 CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"),
-                CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"));
+                CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"),
+                CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
+            AddCompactColumn(panelStat, CreateButton("解锁块图层", "XYD_UNLOCKBLOCKLAYERS ", "unlock"));
 
             RibbonPanelSource panelImage = CreatePanel(tab, "图片工具");
             AddCompactColumn(panelImage, CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
@@ -402,7 +388,7 @@ namespace XYDSignTool
                 case "XYD_TITLEBLOCK_RULES":
                     return "配置用户自定义图框块名前缀和属性字段映射。";
                 case "XYD_CUSTOMBLOCKS":
-                    return "管理自定义 DWG 图库、设置显示图块并插入选中图块。";
+                    return "管理自定义 DWG 图库、设置显示图块，并按图库图层插入选中图块。";
                 case "XYD_COUNTBLK":
                     return "选择一个图块样本，统计同名图块使用次数。";
                 case "XYD_DYNLEN":
@@ -421,6 +407,10 @@ namespace XYDSignTool
                     return "按前后缀、跳号和空间顺序编辑图块属性编号，并支持插号顺延。";
                 case "XYD_MRO":
                     return "将预选或框选对象分别绕各自包围盒中心旋转。";
+                case "XYD_SETCOLOR":
+                    return "为所选对象和嵌套图块指定颜色。按所选最外层对象的图层判断锁定，共用块定义的实例会同步显示块内的新颜色。";
+                case "XYD_UNLOCKBLOCKLAYERS":
+                    return "解锁所选图块、属性和嵌套对象所用的图层。图层解锁对当前图纸生效。";
                 case "XYD_HELP":
                     return "查看 XYD 工具集介绍、详细使用教程、定制开发联系方式和版权声明。";
                 default:

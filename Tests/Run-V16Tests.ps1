@@ -31,12 +31,15 @@ try {
         '_.NETLOAD', ('"' + $scriptDir + '/' + [IO.Path]::GetFileName($plugin) + '"'),
         '_.NETLOAD', ('"' + $scriptDir + '/V13Tests.dll"'),
         'XYD_V16_INSERT_FRAME', '10000,0',
+        'XYD_V16_ROTATED_FRAME', '3000,400,0',
         'XYD_V16_TEST',
         'XYD_V13_INSERT_SIGN', 'A', '0,0',
         'XYD_V16_REUSE_FIXTURE',
         'XYD_V13_INSERT_SIGN', 'D', '100000,0',
         'XYD_V16_LOCK_FIXTURE', 'XYD_LOCK_SIGNS', 'XYD_V16_LOCK_CHECK',
         '_.U', 'XYD_V16_UNDO_CHECK',
+        'XYD_V16_BLOCK_LAYER_FIXTURE', 'XYD_UNLOCKBLOCKLAYERS', 'XYD_V16_BLOCK_LAYER_CHECK',
+        '_.U', 'XYD_V16_BLOCK_LAYER_UNDO',
         '_.QUIT', '_Y', ''
     ), [Text.Encoding]::ASCII)
     $env:XYD_V16_TEST_ROOT = $repo
@@ -51,7 +54,7 @@ try {
         }
     } finally { $process.Dispose() }
 
-    foreach ($file in 'results.txt', 'lock-undo.txt', 'frame-insert.txt') {
+    foreach ($file in 'results.txt', 'lock-undo.txt', 'frame-insert.txt', 'rotated-frame.txt', 'block-layers.txt') {
         $result = Join-Path $output $file
         if (-not (Test-Path -LiteralPath $result)) { throw "Missing $file. Logs: $output" }
         $lines = Get-Content -LiteralPath $result

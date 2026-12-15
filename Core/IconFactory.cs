@@ -83,6 +83,8 @@ namespace XYDSignTool
                     case "autonumber": DrawAutoNumberIcon(dc); break;
                     case "rotate": DrawRotateIcon(dc); break;
                     case "scale": DrawScaleIcon(dc); break;
+                    case "setcolor": DrawSetColorIcon(dc); break;
+                    case "unlock": DrawUnlockIcon(dc); break;
                     case "embedimage": DrawEmbedImageIcon(dc); break;
                     case "help": DrawHelpIcon(dc); break;
                     default: DrawDefaultIcon(dc); break;
@@ -271,6 +273,24 @@ namespace XYDSignTool
             dc.DrawGeometry(null, RoundPen(Magenta, 2.0), arc);
             dc.DrawLine(RoundPen(Magenta, 2.0), P(23.4, 9.3), P(22.5, 14.0));
             dc.DrawLine(RoundPen(Magenta, 2.0), P(23.4, 9.3), P(18.7, 9.4));
+        }
+
+        private static void DrawSetColorIcon(DrawingContext dc)
+        {
+            DrawRoundedRect(dc, RectOf(6, 7, 20, 18), 1.6, BrushOf(Shadow), PenOf(InkMuted, 1.2));
+            DrawRoundedRect(dc, RectOf(8.5, 9.5, 15, 4), 0.8, BrushOf(Red), null);
+            DrawRoundedRect(dc, RectOf(8.5, 14.0, 15, 4), 0.8, BrushOf(Green), null);
+            DrawRoundedRect(dc, RectOf(8.5, 18.5, 15, 4), 0.8, BrushOf(Blue), null);
+        }
+
+        private static void DrawUnlockIcon(DrawingContext dc)
+        {
+            var shackle = new PathFigure { StartPoint = P(10, 16), IsFilled = false };
+            shackle.Segments.Add(new LineSegment(P(10, 10), true));
+            shackle.Segments.Add(new ArcSegment(P(22, 10), new Size(6, 6), 0, false, SweepDirection.Clockwise, true));
+            dc.DrawGeometry(null, RoundPen(Ink, 2.4), new PathGeometry(new[] { shackle }));
+            DrawRoundedRect(dc, RectOf(8, 14, 16, 11), 1.5, BrushOf(Green), PenOf(Shadow, 1.2));
+            dc.DrawEllipse(BrushOf(Shadow), null, P(16, 19.5), 1.4, 1.4);
         }
 
         private static void DrawEmbedImageIcon(DrawingContext dc)

@@ -114,7 +114,8 @@ namespace XYDSignTool
         {
             var attrs = GetAttributes(br, tr);
             string title = GetMappedValue(attrs, rule.DrawTitleTags);
-            if (string.IsNullOrEmpty(title) || (!includeCover && title.Contains("封面"))) return null;
+            if (string.IsNullOrEmpty(title) || (!includeCover && (TitleFrameLibrary.IsCover(effectiveName) || title.Contains("封面"))))
+                return null;
 
             string dynamicSize = TitleFrameLibrary.ReadPaper(br, effectiveName);
             string pageSize = string.IsNullOrEmpty(dynamicSize) ? GetMappedValue(attrs, rule.PageSizeTags) : dynamicSize;
