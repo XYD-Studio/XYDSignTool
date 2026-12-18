@@ -1,8 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
-    [string]$PluginVersion = "1.8.0",
-    [string]$InstallerVersionLabel = "V1.8.0",
+    [string]$PluginVersion = "1.8.2",
+    [string]$InstallerVersionLabel = "V1.8.2",
     [string]$CacheRoot = (Join-Path $env:LOCALAPPDATA "XYDSignTool\ObjectARX"),
     [string]$ObjectArx2018Root,
     [string]$ObjectArx2020Root,

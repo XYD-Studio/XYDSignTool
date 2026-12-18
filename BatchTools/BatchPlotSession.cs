@@ -15,6 +15,7 @@ namespace XYDSignTool
         public int Printed { get; set; }
         public bool Cancelled { get; set; }
         public List<string> Failures { get; } = new List<string>();
+        public List<string> Warnings { get; } = new List<string>();
     }
     // One active foreground queue. Native conversion is executed by AutoCAD's
     // command loop, followed by a Session command; no timer or SendKeys races.
@@ -25,6 +26,7 @@ namespace XYDSignTool
             public string Source;
             public Document OpenDocument;
             public bool RequiresOpenDocument;
+            public bool ClonedFromOpenDocument;
             public readonly List<TitleBlockModel> Sheets = new List<TitleBlockModel>();
         }
         private static BatchPlotSession current;
@@ -37,6 +39,7 @@ namespace XYDSignTool
         private readonly Action<BatchPlotResult> completed;
         private readonly BatchPlotResult result = new BatchPlotResult();
         private Document scratch;
+        private PlotWarningHandler warningHandler;
         private Document renderDocument;
         private Job active;
         private bool cancelled;
@@ -111,22 +114,45 @@ namespace XYDSignTool
                 snapshot.SaveAs(target, DwgVersion.Current);
             }
         }
+
+        // Wblock rebases model entities onto the current UCS and assigns new handles.
+        // For closed files keep the original WCS, handles and proxy data intact.
+        internal static void CopyExternalDrawing(string path, string target)
+        {
+            File.Copy(path, target);
+            var attributes = File.GetAttributes(target);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(target, attributes & ~FileAttributes.ReadOnly);
+            using (var copy = new Database(false, true))
+            {
+                copy.ReadDwgFile(target, FileShare.Read, true, "");
+                copy.CloseInput(true);
+                if (ResolveReferences(copy, copy, Path.GetDirectoryName(Path.GetFullPath(path))))
+                    copy.SaveAs(target, DwgVersion.Current);
+            }
+        }
+        private static bool IsRelativeReference(string name) =>
+            !string.IsNullOrWhiteSpace(name) && !Path.IsPathRooted(name);
+
         private static string ResolveReference(string name, Database source, string folder)
         {
-            if (string.IsNullOrWhiteSpace(name) || Path.IsPathRooted(name)) return name;
             string file = Path.GetFullPath(Path.Combine(folder, name)); if (File.Exists(file)) return file;
             try { return HostApplicationServices.Current.FindFile(name, source, FindFileHint.Default); }
             catch { throw new FileNotFoundException("无法解析相对引用：" + name); }
         }
-        private static void ResolveReferences(Database copy, Database source, string folder)
+        private static bool ResolveReferences(Database copy, Database source, string folder)
         {
+            bool changed = false;
             using (var tr = copy.TransactionManager.StartTransaction())
             {
                 foreach (ObjectId id in (BlockTable)tr.GetObject(copy.BlockTableId, OpenMode.ForRead))
                 {
                     var block = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
-                    if (block.IsFromExternalReference && !string.IsNullOrWhiteSpace(block.PathName))
-                    { string path = ResolveReference(block.PathName, source, folder); block.UpgradeOpen(); block.PathName = path; }
+                    if (!block.IsFromExternalReference || !IsRelativeReference(block.PathName)) continue;
+                    string path = ResolveReference(block.PathName, source, folder);
+                    block.UpgradeOpen();
+                    block.PathName = path;
+                    changed = true;
                 }
                 var nod = (DBDictionary)tr.GetObject(copy.NamedObjectsDictionaryId, OpenMode.ForRead);
                 foreach (string key in new[] { "ACAD_IMAGE_DICT", "ACAD_PDFDEFINITIONS", "ACAD_DGNDEFINITIONS", "ACAD_DWFDEFINITIONS" })
@@ -135,13 +161,21 @@ namespace XYDSignTool
                     var dictionary = tr.GetObject(nod.GetAt(key), OpenMode.ForRead) as DBDictionary; if (dictionary == null) continue;
                     foreach (DBDictionaryEntry entry in dictionary)
                     {
-                        var obj = tr.GetObject(entry.Value, OpenMode.ForRead); var image = obj as RasterImageDef; var underlay = obj as UnderlayDefinition;
-                        if (image != null && !string.IsNullOrWhiteSpace(image.SourceFileName)) { string name = ResolveReference(image.SourceFileName, source, folder); image.UpgradeOpen(); image.SourceFileName = name; }
-                        if (underlay != null && !string.IsNullOrWhiteSpace(underlay.SourceFileName)) { string name = ResolveReference(underlay.SourceFileName, source, folder); underlay.UpgradeOpen(); underlay.SourceFileName = name; }
+                        var obj = tr.GetObject(entry.Value, OpenMode.ForRead);
+                        var image = obj as RasterImageDef;
+                        var underlay = obj as UnderlayDefinition;
+                        string name = image?.SourceFileName ?? underlay?.SourceFileName;
+                        if (!IsRelativeReference(name)) continue;
+                        string path = ResolveReference(name, source, folder);
+                        obj.UpgradeOpen();
+                        if (image != null) image.SourceFileName = path;
+                        else underlay.SourceFileName = path;
+                        changed = true;
                     }
                 }
                 tr.Commit();
             }
+            return changed;
         }
         private void Advance()
         {
@@ -189,15 +223,12 @@ namespace XYDSignTool
             string folder = Path.GetDirectoryName(Path.GetFullPath(active.Source));
             if (sourceDoc != null)
             {
+                active.ClonedFromOpenDocument = true;
                 using (sourceDoc.LockDocument()) SaveSnapshot(sourceDoc.Database, folder, file);
             }
-            else using (var source = new Database(false, true))
-            {
-                source.ReadDwgFile(active.Source, FileShare.Read, true, "");
-                source.CloseInput(true);
-                SaveSnapshot(source, folder, file);
-            }
+            else CopyExternalDrawing(active.Source, file);
             Log("打开打印副本：" + file);
+            warningHandler = new PlotWarningHandler(file);
             return Application.DocumentManager.Open(file, false);
         }
         private void CommandCancelled(object sender, CommandEventArgs e) { Cancel(); }
@@ -205,6 +236,7 @@ namespace XYDSignTool
         private void DocumentClosing(object sender, DocumentCollectionEventArgs e)
         {
             if (e.Document != renderDocument) return;
+            StopWarningHandler();
             renderDocumentClosing = true;
             ScheduleIdle();
         }
@@ -212,6 +244,7 @@ namespace XYDSignTool
         private void Cancel()
         {
             cancelled = true;
+            StopWarningHandler();
             // Esc can discard the queued continuation itself. Clean up after
             // AutoCAD returns to idle even when that command never executes.
             ScheduleIdle();
@@ -261,11 +294,20 @@ namespace XYDSignTool
                     throw new InvalidOperationException("STB→CTB 转换未完成，已阻止该文件输出。");
                 using (document.LockDocument())
                 {
-                    if (task.scratch != null) NativePlotEngine.PrepareSnapshotImages(document.Database);
+                    List<TitleBlockModel> frames = null;
+                    if (task.scratch != null)
+                    {
+                        NativePlotEngine.PrepareSnapshotImages(document.Database);
+                        frames = TitleBlockExtractor.ScanDatabase(document.Database, document.Name, true, out _);
+                    }
                     foreach (var sheet in task.active.Sheets)
                     {
                         if (task.cancelled) break;
-                        try { task.RenderSheet(document.Database, sheet); }
+                        try
+                        {
+                            if (frames != null) RefreshFrame(sheet, frames, task.active.ClonedFromOpenDocument);
+                            task.RenderSheet(document.Database, sheet);
+                        }
                         catch (System.Exception ex)
                         { task.result.Failures.Add(task.active.Source + " / " + sheet.DrawNum + "：" + ex.Message); }
                     }
@@ -278,6 +320,27 @@ namespace XYDSignTool
                 // A temporary document can still be busy until this command returns.
                 task.ScheduleIdle();
             }
+        }
+
+        internal static void RefreshFrame(TitleBlockModel sheet, List<TitleBlockModel> frames, bool cloned)
+        {
+            // Callers can also supply explicit windows without a source block.
+            if (sheet.PlotCorners == null && !long.TryParse(sheet.SourceHandle,
+                System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out _)) return;
+
+            var matches = frames.Where(f => f.IsModelSpace == sheet.IsModelSpace &&
+                string.Equals(f.LayoutName, sheet.LayoutName, StringComparison.OrdinalIgnoreCase) &&
+                (cloned || string.Equals(f.SourceHandle, sheet.SourceHandle, StringComparison.OrdinalIgnoreCase)) &&
+                f.DrawNum == sheet.DrawNum && f.DrawTitle == sheet.DrawTitle).Take(2).ToList();
+            if (matches.Count != 1)
+                throw new InvalidOperationException("无法在打印副本中唯一定位图框，已跳过：" + sheet.LayoutName + " / " + sheet.DrawTitle);
+
+            var frame = matches[0];
+            sheet.MinPt = frame.MinPt;
+            sheet.MaxPt = frame.MaxPt;
+            sheet.PlotCorners = frame.PlotCorners;
+            sheet.FrameRotation = frame.FrameRotation;
+            sheet.FrameNormal = frame.FrameNormal;
         }
 
         private void RenderSheet(Database database, TitleBlockModel sheet)
@@ -293,8 +356,7 @@ namespace XYDSignTool
                 bool plotted = NativePlotEngine.PlotToPdf(database, sheet, part, plotSettings, paper);
                 if (cancelled) return;
                 if (!plotted) throw new InvalidOperationException("打印失败，详见命令行。");
-                if (!File.Exists(part) || new FileInfo(part).Length == 0)
-                    throw new InvalidOperationException("打印设备未写出 PDF 内容。");
+                PlotPdfGuard.Validate(part);
 
                 // Keep an existing PDF intact if replacement fails.
                 if (File.Exists(file)) File.Replace(part, file, null);
@@ -312,8 +374,19 @@ namespace XYDSignTool
 
         private static string SafeName(string text) { foreach (char c in Path.GetInvalidFileNameChars()) text = (text ?? "").Replace(c, '_'); return text ?? ""; }
         private static void Log(string message) { Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[XYD 打印] " + message); }
+        private void StopWarningHandler()
+        {
+            var handler = warningHandler;
+            if (handler == null) return;
+            warningHandler = null;
+            handler.Dispose();
+            if (handler.ConfirmedCount > 0)
+                result.Warnings.Add(active.Source + "：已自动确认关联网络评估错误 " + handler.ConfirmedCount + " 次，请核对关联对象。");
+        }
+
         private void ReleaseDocument()
         {
+            StopWarningHandler();
             if (IsOpen(renderDocument)) renderDocument.CommandCancelled -= CommandCancelled;
             renderDocument = null;
             renderFinished = false;
@@ -336,8 +409,11 @@ namespace XYDSignTool
             try { if (Directory.Exists(root)) Directory.Delete(root, true); }
             catch (System.Exception ex) { result.Failures.Add("临时打印目录清理失败：" + ex.Message); }
             current = null;
-            string message = "批量打印" + (cancelled ? "已取消" : "结束") + "：成功 " + result.Printed + " 份 PDF，问题 " + result.Failures.Count + " 项。";
-            Log(message + (result.Failures.Count == 0 ? "" : "\n" + string.Join("\n", result.Failures)));
+            string message = "批量打印" + (cancelled ? "已取消" : "结束") + "：成功 " + result.Printed + " 份 PDF，失败 " + result.Failures.Count + " 项。";
+            if (result.Warnings.Count > 0)
+                message += "\n已自动确认关联网络评估警告，涉及 " + result.Warnings.Count + " 张图纸，请核对关联对象。";
+            Log(message + (result.Failures.Count == 0 ? "" : "\n" + string.Join("\n", result.Failures))
+                + (result.Warnings.Count == 0 ? "" : "\n" + string.Join("\n", result.Warnings)));
             if (completed != null) completed(result); else Application.ShowAlertDialog(message + "\n详细信息见命令行。");
         }
     }

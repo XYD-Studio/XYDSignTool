@@ -910,6 +910,7 @@ namespace XYDSignTool.Tests
 
         private static void TestPlotOrientation(string output)
         {
+            TestExternalPlotSnapshot(output);
             var doc = Application.DocumentManager.MdiActiveDocument;
             Check(Path.GetFileName(doc.Name).Equals("orientation-input.dwg", StringComparison.OrdinalIgnoreCase),
                 "orientation regression must use the scratch drawing");
@@ -976,6 +977,7 @@ namespace XYDSignTool.Tests
                 editor.CurrentUserCoordinateSystem = Matrix3d.Displacement(new Vector3d(15, 25, 0))
                     * Matrix3d.Rotation(.35, Vector3d.ZAxis, Point3d.Origin);
                 PlotAndCheckView(frames[baseline], "baseline");
+                TestBlankPlot(database, frames[baseline], output, printer, media);
                 PlotAndCheckView(frames[model], "rotated-model");
                 PlotAndCheckView(frames[paper], "paper-from-model");
                 layouts.CurrentLayout = "XYD Rotation QA";
@@ -1014,6 +1016,66 @@ namespace XYDSignTool.Tests
                     }
                 }
             }
+        }
+
+        private static void TestExternalPlotSnapshot(string output)
+        {
+            string input = Path.Combine(output, "external.dwg");
+            string copy = Path.Combine(output, "external-copy.dwg");
+            var origin = new Point3d(493635569, 3204938284, 0);
+            using (var db = new Database(true, true))
+            {
+                db.Ucs = (Matrix3d.Displacement(origin - Point3d.Origin)
+                    * Matrix3d.Rotation(-.33119, Vector3d.ZAxis, Point3d.Origin)).CoordinateSystem3d;
+                var id = CreateFrame(db, "XYD-TITLEBLOCK_A4_EXTERNAL_QA", new Dictionary<string, string>
+                    { { "DRAWTITLE", "Site" }, { "DRAWNUM", "EXT" }, { "PAGESIZE", "A4" } },
+                    position: origin + new Vector3d(320000, -87000, 0));
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var insert = (BlockReference)tr.GetObject(id, OpenMode.ForWrite);
+                    insert.Rotation = -.33119;
+                    insert.ScaleFactors = new Scale3d(250);
+                    AddOrientationRectangle((BlockTableRecord)tr.GetObject(insert.BlockTableRecord, OpenMode.ForWrite),
+                        tr, 0, 0, 297, 210);
+                    tr.Commit();
+                }
+                db.SaveAs(input, DwgVersion.Current);
+            }
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var sheet = TitleBlockExtractor.ScanExternalDwg(input).Single();
+            typeof(BatchPlotSession).GetMethod("CopyExternalDrawing", flags).Invoke(null, new object[] { input, copy });
+            var frames = TitleBlockExtractor.ScanExternalDwg(copy);
+            var actual = frames.Single();
+            Check(sheet.SourceHandle == actual.SourceHandle && sheet.MinPt.DistanceTo(actual.MinPt) < 1e-5 &&
+                sheet.MaxPt.DistanceTo(actual.MaxPt) < 1e-5, "external copy retains WCS and frame identity");
+
+            var refresh = typeof(BatchPlotSession).GetMethod("RefreshFrame", flags);
+            sheet.MinPt = Point3d.Origin;
+            refresh.Invoke(null, new object[] { sheet, frames, false });
+            Check(sheet.MinPt == actual.MinPt, "render uses current geometry");
+            actual.SourceHandle = "ABCD";
+            sheet.MinPt = Point3d.Origin;
+            refresh.Invoke(null, new object[] { sheet, frames, true });
+            Check(sheet.MinPt == actual.MinPt, "cloned drawing uses new handles and geometry");
+            frames.Add(actual);
+            try { refresh.Invoke(null, new object[] { sheet, frames, true }); }
+            catch (TargetInvocationException e) when (e.InnerException is InvalidOperationException) { return; }
+            throw new InvalidOperationException("ambiguous cloned frame accepted");
+        }
+
+        private static void TestBlankPlot(Database db, TitleBlockModel baseline, string output, string printer, string media)
+        {
+            var validate = typeof(BatchPlotSession).Assembly.GetType("XYDSignTool.PlotPdfGuard")
+                .GetMethod("Validate", BindingFlags.Static | BindingFlags.NonPublic);
+            validate.Invoke(null, new object[] { Path.Combine(output, "baseline.pdf") });
+            var blank = new TitleBlockModel { IsModelSpace = true, LayoutName = baseline.LayoutName,
+                DrawTitle = "Blank", MinPt = new Point3d(-9000000, -9000000, 0), MaxPt = new Point3d(-8999600, -8999800, 0) };
+            string path = Path.Combine(output, "blank.pdf");
+            Check(NativePlotEngine.PlotToPdf(db, blank, path, printer, media, "monochrome.ctb") &&
+                new FileInfo(path).Length > 0, "driver produced nonzero empty PDF");
+            try { validate.Invoke(null, new object[] { path }); }
+            catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { return; }
+            throw new InvalidOperationException("blank PDF accepted");
         }
 
         private static void AddOrientationRectangle(BlockTableRecord definition, Transaction transaction,

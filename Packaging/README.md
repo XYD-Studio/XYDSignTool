@@ -8,7 +8,7 @@ The package uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
 payloads. Missing required resources fail packaging explicitly. Older ignored
 `Installer/Contents` and `bin` resources cannot overwrite these inputs.
 Signature libraries and user mapping profiles are never included in the package.
-The managed assembly version is `1.8.0.0`. The installer version is `1.8.0`.
+The managed assembly version is `1.8.2.0`. The installer version is `1.8.2`.
 
 ## Build
 
@@ -30,7 +30,7 @@ The script builds `Native/XYDImageEmbed.vcxproj` once for x64 and places `XYDIma
 The final installer is written to:
 
 ```text
-Installer\Output\XYD_Toolkit_V1.8.0_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V1.8.2_AutoCAD2018-2026_Setup.exe
 ```
 
 ## SDK Inputs

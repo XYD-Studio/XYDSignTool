@@ -2,7 +2,7 @@
 
 XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
 
-当前版本 **V1.8.0 / 1.8.0.0**。[V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+当前版本 **V1.8.2 / 1.8.2.0**。[V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -140,7 +140,7 @@ powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V1.8.0_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V1.8.2_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发

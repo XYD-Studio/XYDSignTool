@@ -140,6 +140,8 @@
     <Compile Include="StatTools\ObjectScaleCommands.cs" />
     <Compile Include="StatTools\ObjectColorCommands.cs" />
     <Compile Include="BatchTools\BatchPlotSession.cs" />
+    <Compile Include="BatchTools\PlotPdfGuard.cs" />
+    <Compile Include="BatchTools\PlotWarningHandler.cs" />
     <Compile Include="StatTools\TextReplaceCommands.cs" />
     <Compile Include="StatTools\TextReplaceWindow.cs" />
     <Compile Include="StatTools\TextSearchCommands.cs" />
