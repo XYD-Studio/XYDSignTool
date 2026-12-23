@@ -43,7 +43,8 @@ namespace XYDSignTool.Tests
             string signs = Path.Combine(root, "Blocks", "XYD_Blocks.dwg");
             Run("renamed signs, bilingual rows, count, writeback and explosion protection", () => VerifyV16Signs(signs, output));
             Run("27 native frame states, six shared cover sizes, visible text grips and save/reopen", () => VerifyV16Frames(library, output));
-            Run("21 injected media, 1 mm margins and representative PDFs", () => VerifyV16PlotMedia(root, library, output));
+            Run("V2 independent and dynamic attribute frames", () => VerifyV20Frames(output));
+            Run("22 injected media, 1 mm margins and representative PDFs", () => VerifyV16PlotMedia(root, library, output));
             Run("prefix/suffix opt-in, filename collision and explicit directory writeback", () => VerifyV16Affixes(output));
             Run("CAD sign and directory table break settings survive reopening", () => VerifyTableBreaks(output));
             File.WriteAllLines(Path.Combine(output, "results.txt"), lines);
@@ -629,7 +630,7 @@ namespace XYDSignTool.Tests
                 NativePlotEngine.RefreshPlotConfigurationList();
                 var media = NativePlotEngine.GetMediaInfoList(device);
                 var metrics = new List<string>();
-                foreach (var pair in V16Paper)
+                foreach (var pair in new Dictionary<string,Point2d>(V16Paper) { ["A0+0.75"] = new Point2d(2080,841) })
                 {
                     string canonical = NativePlotEngine.TryMatchMedia(pair.Key, media);
                     Check(canonical != null, "paper " + pair.Key);

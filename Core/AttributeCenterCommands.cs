@@ -15,7 +15,23 @@ namespace XYDSignTool
         [CommandMethod("XYD_SIGN_MAPPING", CommandFlags.Session)]
         public void SignMapping() { Configure(false); }
         [CommandMethod("XYD_TITLEBLOCK_EDIT", CommandFlags.Session)]
-        public void TitleEdit() { Configure(true); }
+        public void TitleEdit()
+        {
+            try
+            {
+                var editor = new FrameEditorWindow();
+                Application.ShowModalWindow(editor);
+                if (editor.OpenLegacy) Configure(true);
+            }
+            catch (System.Exception ex) { Application.ShowAlertDialog(ex.Message); }
+        }
+
+        [CommandMethod("XYD_FRAME_CREATE")]
+        public void CreateFrame()
+        {
+            try { Application.ShowModalWindow(new FrameWizard()); }
+            catch (System.Exception ex) { Application.ShowAlertDialog(ex.Message); }
+        }
         private static void Configure(bool frames)
         {
             try { var window = new MappingEditorWindow(frames); Application.ShowModalWindow(window); if (window.Accepted) OpenAdvanced(window.Profile); }

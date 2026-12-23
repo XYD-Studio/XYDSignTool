@@ -290,6 +290,13 @@ namespace XYDSignTool
         {
             List<string> errors = new List<string>();
 
+            var warnings = blocks.Where(b => !string.IsNullOrWhiteSpace(b.SignatureWarning)).ToList();
+            if (warnings.Count > 0 && System.Windows.MessageBox.Show(
+                "以下图框有缺签或姓名、专业与手签不一致，建议先用图框编辑核对。仍要继续打印吗？\n" +
+                string.Join("\n", warnings.Select(b => DescribeBlock(b) + " · " + b.SignatureWarning)),
+                "打印前核对", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning,
+                System.Windows.MessageBoxResult.No) != System.Windows.MessageBoxResult.Yes) return false;
+
             var missingPageSize = blocks.Where(b => string.IsNullOrWhiteSpace(b.PageSize)).ToList();
             if (missingPageSize.Count > 0)
             {

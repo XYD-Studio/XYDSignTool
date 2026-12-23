@@ -292,6 +292,18 @@ PIAFILEVERSION_3.0,json
       "printable_bounds_lly": 1.0,
       "printable_bounds_urx": 629.0,
       "printable_bounds_ury": 296.0
+     },
+     "21": {
+      "caps_type": 2,
+      "dimensional": true,
+      "media_bounds_urx": 2080.0,
+      "media_bounds_ury": 841.0,
+      "name": "UserDefinedMetric \u6a2a\u5411 2080.00W x 841.00H - (0, 0) x (2080, 841) =1749280 \u6beb\u7c73",
+      "printable_area": 1743442.0,
+      "printable_bounds_llx": 1.0,
+      "printable_bounds_lly": 1.0,
+      "printable_bounds_urx": 2079.0,
+      "printable_bounds_ury": 840.0
      }
     },
     "size": {
@@ -462,6 +474,14 @@ PIAFILEVERSION_3.0,json
       "media_description_name": "UserDefinedMetric \u6a2a\u5411 630.00W x 297.00H - (0, 0) x (630, 297) =187110 \u6beb\u7c73",
       "media_group": 15,
       "name": "UserDefinedMetric (630.00 x 297.00\u6beb\u7c73)"
+     },
+     "21": {
+      "caps_type": 2,
+      "landscape_mode": true,
+      "localized_name": "A0+0.75",
+      "media_description_name": "UserDefinedMetric \u6a2a\u5411 2080.00W x 841.00H - (0, 0) x (2080, 841) =1749280 \u6beb\u7c73",
+      "media_group": 15,
+      "name": "UserDefinedMetric (2080.00 x 841.00\u6beb\u7c73)"
      }
     }
    }

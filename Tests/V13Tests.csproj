@@ -14,6 +14,7 @@
     <Reference Include="XYDSignTool"><HintPath>$(XYDPluginPath)</HintPath><Private>False</Private></Reference>
     <Compile Include="V13Tests.cs" />
     <Compile Include="V16Tests.cs" />
+    <Compile Include="V20Tests.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

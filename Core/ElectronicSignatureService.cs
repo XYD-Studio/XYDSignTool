@@ -98,7 +98,7 @@ namespace XYDSignTool
                 }
                 if (result.Geometry.Count == 0) throw new InvalidOperationException("签名块没有可用矢量几何：" + person.BlockName);
                 bool first = true;
-                var key = new StringBuilder(person.Name);
+                var key = new StringBuilder(person.Name).Append('|').Append(person.BlockName);
                 foreach (var e in result.Geometry)
                 {
                     var ext = e.GeometricExtents;
@@ -127,6 +127,21 @@ namespace XYDSignTool
                 var block = e as BlockReference;
                 if (block != null) { Flatten(db, tr, block.BlockTableRecord, transform * block.BlockTransform, otherPeople, visiting, result); continue; }
                 if (e is AttributeDefinition) continue;
+                if (e is Polyline2d legacy)
+                {
+                    using (var pieces = new DBObjectCollection())
+                    {
+                        legacy.Explode(pieces);
+                        foreach (DBObject piece in pieces)
+                            using (piece)
+                            {
+                                var part = CopyGeometry((Entity)piece);
+                                part.TransformBy(transform);
+                                result.Add(part);
+                            }
+                    }
+                    continue;
+                }
                 // Rebuild primitives from value geometry: Clone would retain foreign style/owner IDs
                 // after the source database is disposed, and may follow unrelated dictionaries.
                 var clone = CopyGeometry(e);

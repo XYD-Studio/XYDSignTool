@@ -124,6 +124,7 @@
     <Compile Include="Core\CustomBlockLibrarySettings.cs" />
     <Compile Include="Core\CustomBlockLibraryWindow.cs" />
     <Compile Include="Core\CustomBlockVisibilityWindow.cs" />
+    <Compile Include="Core\Frame*.cs" />
     <Compile Include="Core\HelpCommands.cs" />
     <Compile Include="Core\HelpWindow.cs" />
     <Compile Include="StatTools\BlockStatisticsCommands.cs" />

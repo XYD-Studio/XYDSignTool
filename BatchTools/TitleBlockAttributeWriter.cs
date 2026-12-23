@@ -47,6 +47,7 @@ namespace XYDSignTool
             public bool Found { get; set; }
             public bool Recognized { get; set; }
             public int ChangedAttributes { get; set; }
+            public Action Accept { get; set; }
         }
 
         public static TitleBlockWriteBackResult WriteBack(IEnumerable<TitleBlockModel> sourceItems)
@@ -105,6 +106,7 @@ namespace XYDSignTool
         {
             int sourceBlocks = 0;
             int sourceAttributes = 0;
+            var committed = new List<Action>();
             TitleBlockWriteBackResult sourceResult = new TitleBlockWriteBackResult();
             try
             {
@@ -116,6 +118,7 @@ namespace XYDSignTool
                         try
                         {
                             BlockUpdateResult update = UpdateBlock(document.Database, tr, item, rules);
+                            if (update.Accept != null) committed.Add(update.Accept);
                             RecordBlockResult(update, item, sourceResult, ref sourceBlocks, ref sourceAttributes);
                         }
                         catch (System.Exception ex)
@@ -127,6 +130,7 @@ namespace XYDSignTool
                     tr.Commit();
                 }
 
+                foreach (var accept in committed) accept();
                 MergeResult(result, sourceResult);
                 if (sourceBlocks > 0) result.UpdatedSources++;
                 result.Details.Add(GetDocumentDisplayName(document) + "：修改 " + sourceBlocks + " 个图框 / " + sourceAttributes + " 处属性（等待用户保存）");
@@ -162,6 +166,7 @@ namespace XYDSignTool
 
                 int sourceBlocks = 0;
                 int sourceAttributes = 0;
+                var committed = new List<Action>();
                 string backupPath = "";
                 TitleBlockWriteBackResult sourceResult = new TitleBlockWriteBackResult();
                 using (Database database = new Database(false, true))
@@ -177,6 +182,7 @@ namespace XYDSignTool
                             try
                             {
                                 BlockUpdateResult update = UpdateBlock(database, tr, item, rules);
+                                if (update.Accept != null) committed.Add(update.Accept);
                                 RecordBlockResult(update, item, sourceResult, ref sourceBlocks, ref sourceAttributes);
                             }
                             catch (System.Exception ex)
@@ -195,6 +201,7 @@ namespace XYDSignTool
                     }
                 }
 
+                foreach (var accept in committed) accept();
                 MergeResult(result, sourceResult);
                 if (sourceBlocks > 0) result.UpdatedSources++;
                 if (!string.IsNullOrWhiteSpace(backupPath))
@@ -231,7 +238,8 @@ namespace XYDSignTool
             result.Found = true;
 
             string effectiveName = GetEffectiveName(block, tr);
-            TitleBlockRecognitionRule rule = rules.FirstOrDefault(candidate =>
+            var template = FrameTemplate.Read(block, tr);
+            TitleBlockRecognitionRule rule = template?.Rule(effectiveName) ?? rules.FirstOrDefault(candidate =>
                 TitleBlockRecognitionSettings.MatchesBlockName(candidate, effectiveName));
             if (rule == null) return result;
             result.Recognized = true;
@@ -245,6 +253,32 @@ namespace XYDSignTool
             AddAliases(updates, rule.VersionTags, item.Version);
             AddAliases(updates, rule.DateTags, item.Date);
             AddAliases(updates, rule.RemarksTags, item.Remarks);
+
+            if (template?.CompactProperties == true || template?.LayoutVersion >= 3)
+            {
+                var row = FrameEditing.Capture(database, item.SourceFilePath, item.LayoutName, block, tr, false, rules);
+                row.Checked = true;
+                foreach (var pair in updates)
+                {
+                    if (pair.Key == template.Tag("图纸名称") &&
+                        FrameNameLayout.SingleLine(row.Title) == pair.Value) continue;
+                    row.Set(pair.Key, pair.Value);
+                }
+                result.ChangedAttributes = row.Modified.Count();
+                if (result.ChangedAttributes == 0) return result;
+                // Use the same per-reference isolation as the editor. A directory update
+                // must leave electronic signatures alone, even when a library is offline.
+                using (var signatures = new FrameSignatures(Array.Empty<string>()))
+                {
+                    var saved = FrameEditing.Process(database, new List<FrameRow> { row }, false, signatures, true).Single();
+                    result.Accept = () =>
+                    {
+                        item.SourceHandle = saved.Handle;
+                        item.ObjId = item.IsExternalSource ? ObjectId.Null : saved.Source.ObjectId;
+                    };
+                }
+                return result;
+            }
 
             foreach (ObjectId attributeId in block.AttributeCollection)
             {

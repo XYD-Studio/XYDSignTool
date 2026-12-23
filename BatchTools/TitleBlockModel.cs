@@ -15,6 +15,7 @@ namespace XYDSignTool
         public string SourceFilePath { get; set; }
         public string SourceHandle { get; set; }
         internal string PdfFileName { get; set; }
+        internal string SignatureWarning { get; set; }
         public bool PageSizeFromDynamicBlock { get; internal set; }
         public bool IsExternalSource { get; set; }
         public bool IsImportedSource { get; set; }

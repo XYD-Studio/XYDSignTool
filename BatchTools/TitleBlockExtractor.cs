@@ -47,10 +47,11 @@ namespace XYDSignTool
                                 continue;
                             }
 
-                            TitleBlockRecognitionRule rule = FindMatchingRule(effName, rules);
+                            var template = FrameTemplate.Read(br, tr);
+                            TitleBlockRecognitionRule rule = template?.Rule(effName) ?? FindMatchingRule(effName, rules);
                             if (rule != null)
                             {
-                                var model = BuildModel(br, tr, docName, layout.LayoutName, layout.ModelType, effName, rule, includeCover);
+                                var model = BuildModel(br, tr, docName, layout.LayoutName, layout.ModelType, effName, rule, includeCover, template);
                                 if (model != null) list.Add(model);
                             }
                         }
@@ -110,14 +111,18 @@ namespace XYDSignTool
             return null;
         }
 
-        private static TitleBlockModel BuildModel(BlockReference br, Transaction tr, string docName, string layoutName, bool isModelSpace, string effectiveName, TitleBlockRecognitionRule rule, bool includeCover)
+        private static TitleBlockModel BuildModel(BlockReference br, Transaction tr, string docName, string layoutName, bool isModelSpace, string effectiveName, TitleBlockRecognitionRule rule, bool includeCover, FrameTemplate template)
         {
             var attrs = GetAttributes(br, tr);
+            template?.ReadShared(br, tr, attrs);
             string title = GetMappedValue(attrs, rule.DrawTitleTags);
+            if (template?.LayoutVersion >= 3 && template.Tag("图纸名称") is string tag && attrs.ContainsKey(tag))
+                title = FrameNameLayout.SingleLine(attrs[tag]);
             if (string.IsNullOrEmpty(title) || (!includeCover && (TitleFrameLibrary.IsCover(effectiveName) || title.Contains("封面"))))
                 return null;
 
-            string dynamicSize = TitleFrameLibrary.ReadPaper(br, effectiveName);
+            var sheet = template?.Sheet(br);
+            string dynamicSize = sheet?.Size ?? TitleFrameLibrary.ReadPaper(br, effectiveName);
             string pageSize = string.IsNullOrEmpty(dynamicSize) ? GetMappedValue(attrs, rule.PageSizeTags) : dynamicSize;
             if (string.IsNullOrWhiteSpace(pageSize) && rule.ExtractPageSizeFromBlockName)
             {
@@ -126,6 +131,7 @@ namespace XYDSignTool
 
             TitleBlockModel model = new TitleBlockModel
             {
+                SignatureWarning = template?.CheckSigners(attrs),
                 ObjId = br.ObjectId,
                 DocumentName = docName,
                 LayoutName = layoutName,
@@ -146,7 +152,20 @@ namespace XYDSignTool
 
             try
             {
-                if (!TryGetFrameExtents(br, tr, out var ext, out var plotCorners)) return null;
+                Extents3d ext;
+                Point3d[] plotCorners;
+                if (sheet != null)
+                {
+                    double x = sheet.Left, y = sheet.Bottom, u = x + sheet.Width, v = y + sheet.Height;
+                    plotCorners = new[] { new Point3d(x,y,0), new Point3d(u,y,0), new Point3d(u,v,0), new Point3d(x,v,0) };
+                    ext = new Extents3d();
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        plotCorners[i] = plotCorners[i].TransformBy(br.BlockTransform);
+                        ext.AddPoint(plotCorners[i]);
+                    }
+                }
+                else if (!TryGetFrameExtents(br, tr, out ext, out plotCorners)) return null;
                 model.MinPt = ext.MinPoint;
                 model.MaxPt = ext.MaxPoint;
                 model.PlotCorners = plotCorners;
@@ -266,7 +285,7 @@ namespace XYDSignTool
                     try
                     {
                         AttributeReference attRef = tr.GetObject(attId, OpenMode.ForRead, false) as AttributeReference;
-                        if (attRef != null) dict[attRef.Tag] = attRef.TextString;
+                        if (attRef != null) dict[attRef.Tag] = FrameNameLayout.Read(attRef);
                     }
                     catch { }
                 }

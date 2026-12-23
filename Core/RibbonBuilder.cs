@@ -229,7 +229,8 @@ namespace XYDSignTool
                 CreateButton("目录中心", "XYD_DIRECTORY ", "table", "图纸目录中心"),
                 CreateButton("图框识别", "XYD_TITLEBLOCK_RULES ", "edit"));
             AddCompactColumn(panelBatch,
-                CreateButton("图框编辑", "XYD_TITLEBLOCK_EDIT ", "edit", "高级图框编辑"));
+                CreateButton("图框编辑", "XYD_TITLEBLOCK_EDIT ", "edit", "图框编辑"),
+                CreateButton("制作属性图框", "XYD_FRAME_CREATE ", "blockcount", "制作属性图框"));
 
             RibbonPanelSource panelStat = CreatePanel(tab, "统计与测量");
             AddCompactColumn(panelStat,
@@ -365,7 +366,8 @@ namespace XYDSignTool
             {
                 case "XYD_SIGN_CENTER": return "提取、调序、编辑及跨文件回写标识清单，可显示不计数标识。";
                 case "XYD_SIGN_MAPPING": return "选择属性块样本，配置清单列映射并保存模板。";
-                case "XYD_TITLEBLOCK_EDIT": return "提取任意图框属性，批量编辑并同步本地电子签。";
+                case "XYD_FRAME_CREATE": return "选取样板并定位属性和手签，生成独立块或多规格动态图框。";
+                case "XYD_TITLEBLOCK_EDIT": return "跨图纸编辑勾选的图框、版本记录、手签和会签日期。";
                 case "XYD_LINE2PL": return "曲线转 PL 或合并已有 PL；命令行 D 切换保留数据、Z 切换统一高程、F 设置拟合误差。默认不保留数据、顶点统一 Z=0，支持端点容差及多组合并。";
                 case "XYD_PL2HATCH": return "按 PL 的等宽或变宽几何生成实心填充，默认仅填充。按 B 同时生成边线。";
                 case "XYD_CDRSIMPLIFY": return "一键减少导入曲线捕捉点，支持密集 PL、同属性连续短线和平面样条。默认偏差 0.01，框选时按 T 可调整。";

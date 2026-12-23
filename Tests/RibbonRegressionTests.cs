@@ -72,6 +72,12 @@ namespace XYDSignTool.Tests
                 Check(frames.Items.OfType<RibbonButton>().Select(item => item.Text)
                     .SequenceEqual(new[] { "A1 系列", "A2 系列", "A3 系列", "A0 系列", "封面系列", "A4 图框" }),
                     "standard frames are organized by family");
+                var batch = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "出图与目录").Source;
+                var frameButtons = batch.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().ToList();
+                Check((string)frameButtons.Single(b => b.Text == "制作属性图框").CommandParameter == "XYD_FRAME_CREATE " &&
+                    (string)frameButtons.Single(b => b.Text == "图框编辑").CommandParameter == "XYD_TITLEBLOCK_EDIT ",
+                    "frame creation and editing commands are bound");
+                log.AppendLine("PASS frame creation and editing Ribbon entries");
                 var signs = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "标识系统算量").Source;
                 var signCommands = signs.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Select(item => ((string)item.CommandParameter).Trim()).ToList();
@@ -117,7 +123,10 @@ namespace XYDSignTool.Tests
                     var text = new TextRange(document.ContentStart, document.ContentEnd).Text;
                     Check(help.Title.Contains("V" + typeof(HelpWindow).Assembly.GetName().Version.ToString(3)) &&
                         text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
-                        text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("21 种纸张") &&
+                        text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("22 种纸张") &&
+                        text.Contains("XYD_FRAME_CREATE") && text.Contains("XYD_TITLEBLOCK_EDIT") &&
+                        text.Contains("补签异常位置") && text.Contains("版本记录") &&
+                        text.Contains("升级图框") && text.Contains("Alt+Enter") && text.Contains("仅修正名称") &&
                         text.Contains("XYD_SETCOLOR") && text.Contains("共享块定义") && text.Contains("唯一的非 0 图层") &&
                         text.Contains("块内位于锁定图层的实体和属性也会改色") && text.Contains("在锁定图层上时整块跳过") &&
                         text.Contains("修改 X 比例，Y 和 Z 会同步缩放") && text.Contains("可见文字高度为 2.5"),

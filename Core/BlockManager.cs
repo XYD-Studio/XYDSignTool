@@ -100,7 +100,8 @@ namespace XYDSignTool
                     ? DuplicateRecordCloning.Replace
                     : DuplicateRecordCloning.Ignore;
 
-                if (promptOnDuplicate)
+                bool isolated = isCustomLibrary && libraryBlock.NativeFrame;
+                if (promptOnDuplicate && !isolated)
                 {
                     shouldImport = true;
                     cloneMode = hasBlockInCurrentDrawing ? DuplicateRecordCloning.Replace : DuplicateRecordCloning.Ignore;
@@ -138,7 +139,9 @@ namespace XYDSignTool
                             insertionLayer = ResolveInsertionLayer(db, tr, libraryBlock);
 
                         // 自定义图块按同名提示结果导入或保留现有定义。
-                        if (shouldImport)
+                        if (isolated)
+                            blockId = FrameUpgrade.Import(db, libraryBlock.LibraryPath, blockName);
+                        else if (shouldImport)
                         {
                             if (!libraryBlock.Found)
                             {
@@ -201,7 +204,7 @@ namespace XYDSignTool
                         using (var attribute = new AttributeReference())
                         {
                             attribute.SetAttributeFromBlock(attributeDefinition, block.BlockTransform);
-                            if (!attributeDefinition.HasFields)
+                            if (!attributeDefinition.HasFields && !attribute.IsMTextAttribute)
                                 attribute.TextString = ResolveAttributeValue(blockName, attributeDefinition, attributeData);
                             block.AttributeCollection.AppendAttribute(attribute);
                             tr.AddNewlyCreatedDBObject(attribute, true);
@@ -250,6 +253,7 @@ namespace XYDSignTool
                                 LibraryBlockData data = new LibraryBlockData
                                 {
                                     Found = true,
+                                    NativeFrame = FrameTemplate.Read(definition, extTr)?.LayoutVersion >= 3,
                                     LibraryPath = libPath,
                                     AttributeDefaults = defaults,
                                     InsertionLayer = FindInsertionLayer(extTr, definition, referenceLayers)
@@ -500,6 +504,7 @@ namespace XYDSignTool
         private class LibraryBlockData
         {
             public bool Found { get; set; }
+            public bool NativeFrame { get; set; }
             public string LibraryPath { get; set; }
             public Dictionary<string, string> AttributeDefaults { get; set; }
             public string InsertionLayer { get; set; }

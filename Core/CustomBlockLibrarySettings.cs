@@ -262,6 +262,7 @@ namespace XYDSignTool
 
             try
             {
+                var internals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using (Database db = new Database(false, true))
                 {
@@ -275,12 +276,30 @@ namespace XYDSignTool
                             return null;
                         }
 
+                        var visited = new HashSet<ObjectId>();
+                        void HideChildren(BlockTableRecord parent)
+                        {
+                            if (!visited.Add(parent.ObjectId)) return;
+                            foreach (ObjectId child in parent)
+                            {
+                                if (!(tr.GetObject(child, OpenMode.ForRead) is BlockReference sub)) continue;
+                                var nested = (BlockTableRecord)tr.GetObject(sub.BlockTableRecord, OpenMode.ForRead);
+                                internals.Add(nested.Name);
+                                HideChildren(nested);
+                            }
+                        }
                         foreach (ObjectId id in blockTable)
                         {
                             try
                             {
                                 BlockTableRecord block = tr.GetObject(id, OpenMode.ForRead, false) as BlockTableRecord;
                                 if (!IsInsertableBlock(block)) continue;
+                                var template = FrameTemplate.Read(block, tr);
+                                if (template != null)
+                                {
+                                    foreach (var unit in template.Units) internals.Add(unit.Name);
+                                    HideChildren(block);
+                                }
                                 names.Add(block.Name);
                             }
                             catch { }
@@ -289,6 +308,7 @@ namespace XYDSignTool
                     }
                 }
 
+                names.ExceptWith(internals);
                 return names.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
             }
             catch (System.Exception ex)
