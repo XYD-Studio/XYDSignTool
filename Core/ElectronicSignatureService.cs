@@ -150,7 +150,10 @@ namespace XYDSignTool
             }
             visiting.Remove(id);
         }
-        private static Entity CopyGeometry(Entity source)
+        // Reconstruct from geometry only, including when materializing a prepared signature.
+        // Cloning a detached Hatch can invoke native annotation-context copying against
+        // a different drawing (or a temporary database that has already been closed).
+        internal static Entity CopyGeometry(Entity source)
         {
             var line = source as Line;
             if (line != null) return new Line(line.StartPoint, line.EndPoint);
@@ -239,7 +242,7 @@ namespace XYDSignTool
                             var ibtr = new BlockTableRecord { Name = s.DefinitionName }; sourceId = ibt.Add(ibtr); it.AddNewlyCreatedDBObject(ibtr, true);
                             foreach (var geometry in s.Geometry)
                             {
-                                var e = (Entity)geometry.Clone();
+                                var e = CopyGeometry(geometry);
                                 e.SetDatabaseDefaults(isolated); e.Layer = "0";
                                 ibtr.AppendEntity(e); it.AddNewlyCreatedDBObject(e, true);
                             }

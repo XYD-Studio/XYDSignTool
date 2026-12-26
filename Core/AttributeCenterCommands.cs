@@ -20,7 +20,12 @@ namespace XYDSignTool
             try
             {
                 var editor = new FrameEditorWindow();
-                Application.ShowModalWindow(editor);
+                while (true)
+                {
+                    Application.ShowModalWindow(editor);
+                    if (!editor.HasPendingWrite) break;
+                    editor = editor.WriteAndResume();
+                }
                 if (editor.OpenLegacy) Configure(true);
             }
             catch (System.Exception ex) { Application.ShowAlertDialog(ex.Message); }

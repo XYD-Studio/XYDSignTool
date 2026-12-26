@@ -2,10 +2,10 @@
 #define BundleBuildDir "..\Installer\Build\XYDSignTool.bundle"
 #endif
 #ifndef PluginVersion
-#define PluginVersion "2.1.0"
+#define PluginVersion "2.1.2"
 #endif
 #ifndef InstallerVersionLabel
-#define InstallerVersionLabel "V2.1.0"
+#define InstallerVersionLabel "V2.1.2"
 #endif
 
 [Setup]

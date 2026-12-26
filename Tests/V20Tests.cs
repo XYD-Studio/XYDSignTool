@@ -141,6 +141,8 @@ namespace XYDSignTool.Tests
                             CreateFrame(db, names[0], new Dictionary<string, string> { ["图号"] = "A-2" });
                             db.SaveAs(Path.Combine(output, "selection.dwg"), DwgVersion.Current);
                         }
+                        if (kind == "native")
+                            VerifyBackgroundFrames(db, names[0], output);
                     }
                 }
             }
@@ -162,6 +164,106 @@ namespace XYDSignTool.Tests
                     "reloading an existing source preserves manual exclusions");
             }
             finally { editor.Close(); }
+        }
+
+        // Multiple INSERTs may share one signed definition. Exercise the real external
+        // DWG writer with another database current, then check the persisted text origins.
+        static void VerifyBackgroundFrames(Database db, string name, string output)
+        {
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
+            var editing = typeof(FrameTemplate).Assembly.GetType("XYDSignTool.FrameEditing");
+            string path = Path.Combine(output, "background.dwg");
+            string library = Path.Combine(output, "ink.dwg");
+            using (var ink = new Database(true, true))
+            {
+                using (var tr = ink.TransactionManager.StartTransaction())
+                {
+                    var table = (BlockTable)tr.GetObject(ink.BlockTableId, OpenMode.ForWrite);
+                    var block = new BlockTableRecord { Name = "--测试-手签" };
+                    table.Add(block);
+                    tr.AddNewlyCreatedDBObject(block, true);
+                    var hatch = new Hatch();
+                    block.AppendEntity(hatch);
+                    tr.AddNewlyCreatedDBObject(hatch, true);
+                    hatch.SetHatchPattern(HatchPatternType.PreDefined, "SOLID");
+                    hatch.AppendLoop(HatchLoopTypes.External, new Point2dCollection(new[] {
+                        new Point2d(-3, -1), new Point2d(3, -1), new Point2d(3, 1), new Point2d(-3, 1)
+                    }), new DoubleCollection(new double[4]));
+                    hatch.EvaluateHatch(true);
+                    tr.Commit();
+                }
+                ink.SaveAs(library, DwgVersion.Current);
+            }
+            var positions = new Dictionary<string, Point3d>();
+            foreach (var n in new[] { 2, 3 })
+            {
+                var point = new Point3d(2000 * n, 100, 0);
+                positions["A-" + n] = point;
+                var id = CreateFrame(db, name, new Dictionary<string, string> { ["图号"] = "A-" + n, ["审核"] = "测试" }, position: point);
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var br = (BlockReference)tr.GetObject(id, OpenMode.ForWrite);
+                    foreach (DynamicBlockReferenceProperty prop in br.DynamicBlockReferencePropertyCollection)
+                        if (prop.PropertyName == "图幅") prop.Value = "A2";
+                    tr.Commit();
+                }
+            }
+            db.SaveAs(path, DwgVersion.Current);
+            var second = Path.Combine(output, "background2.dwg");
+            File.Copy(path, second);
+            var active = HostApplicationServices.WorkingDatabase;
+            var issues = new List<string>();
+            var rows = (System.Collections.IList)editing.GetMethod("Scan", methods)
+                .Invoke(null, new object[] { db, path, true, "全部", issues });
+            Check(rows.Count == 3 && issues.Count == 0, "scan same-size frames");
+            using (var other = new Database(false, true))
+            {
+                other.ReadDwgFile(second, FileShare.Read, true, "");
+                var more = (System.Collections.IList)editing.GetMethod("Scan", methods)
+                    .Invoke(null, new object[] { other, second, true, "全部", issues });
+                foreach (var item in more) rows.Add(item);
+            }
+            Check(rows.Count == 6 && issues.Count == 0, "multi-document signature batch");
+            foreach (object row in rows)
+            {
+                var type = row.GetType();
+                if (!positions.ContainsKey((string)type.GetProperty("Number").GetValue(row))) continue;
+                type.GetProperty("Checked").SetValue(row, true);
+                ((Dictionary<string, string>)type.GetField("Commands", instance).GetValue(row))["审核"] = "加签";
+            }
+            var report = (List<string>)editing.GetMethod("Write", methods).Invoke(null, new object[] { rows, new[] { library } });
+            Check(HostApplicationServices.WorkingDatabase == active, "restore working database");
+            foreach (var drawing in new[] { path, second })
+            using (var saved = new Database(false, true))
+            {
+                saved.ReadDwgFile(drawing, FileShare.Read, true, "");
+                var all = TitleBlockExtractor.ScanDatabase(saved, drawing);
+                Check(all.Count == 3 && all.Any(x => x.DrawNum == "A-1"), "retain unselected frame");
+                using (var tr = saved.TransactionManager.StartTransaction())
+                {
+                    foreach (var pair in positions)
+                    {
+                        var br = (BlockReference)tr.GetObject(all.Single(x => x.DrawNum == pair.Key).ObjId, OpenMode.ForRead);
+                        Check(br.Position.DistanceTo(pair.Value) < 1e-6 && AttributeMappingService.EffectiveName(br, tr).StartsWith("XYD$FRAME_"),
+                            "signed instance and position " + string.Join(" ", report));
+                        var read = typeof(FrameTemplate).GetMethod("Read", methods, null, new[] { typeof(BlockReference), typeof(Transaction) }, null);
+                        var spec = (FrameTemplate)read.Invoke(null, new object[] { br, tr });
+                        var ink = spec.Stamps.Single(s => s.Tag == "审核");
+                        var table = (BlockTable)tr.GetObject(saved.BlockTableId, OpenMode.ForRead);
+                        var def = (BlockTableRecord)tr.GetObject(table[ink.Definition], OpenMode.ForRead);
+                        var hatch = (Hatch)tr.GetObject(def.Cast<ObjectId>().Single(), OpenMode.ForRead);
+                        Check(hatch.NumberOfLoops == 1 && Math.Abs(hatch.Area - 12) < .001, "persisted solid signature geometry");
+                        var attrs = AttributeMappingService.ReadAttributes(br, tr);
+                        foreach (var tag in new[] { "图号", "审核" })
+                        {
+                            var a = attrs[tag];
+                            Check(a.Justify == AttachmentPoint.MiddleCenter && a.Position.DistanceTo(a.AlignmentPoint) > .1,
+                                "centered text origin " + tag);
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -158,6 +158,7 @@ namespace XYDSignTool
                     foreach (string name in spec.Stamps.Where(st => st.Original?.Count > 0).Select(st => st.Definition).Distinct())
                         FrameBuilder.Clone(db, bt[name], mem.BlockTableId);
                 }
+                using (new FrameDatabaseScope(mem))
                 using (var tx = mem.TransactionManager.StartTransaction())
                 {
                     var master = (BlockTableRecord)tx.GetObject(cloned, OpenMode.ForWrite);
@@ -212,7 +213,7 @@ namespace XYDSignTool
                                 var sig = changes[mark.Definition];
                                 foreach (var original in sig.Geometry)
                                 {
-                                    var e = (Entity)original.Clone();
+                                    var e = ElectronicSignatureService.CopyGeometry(original);
                                     e.SetDatabaseDefaults(mem);
                                     // Geometry stays relative to the original insertion point.
                                     FrameBuilder.Add(ink, tx, e);
@@ -275,10 +276,12 @@ namespace XYDSignTool
                         tr.GetObject(id, OpenMode.ForWrite).Erase();
             }
         }
-        public void Dispose()
+        internal void ReleaseGeometry()
         {
             foreach (var item in cache.Values)
                 item.Dispose();
+            cache.Clear();
         }
+        public void Dispose() => ReleaseGeometry();
     }
 }

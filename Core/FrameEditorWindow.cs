@@ -18,6 +18,11 @@ namespace XYDSignTool
         readonly TabControl tabs = new TabControl();
         readonly TextBlock counts, preview;
         bool batching;
+        List<FrameRow> pendingWrite;
+        string writeReport;
+        Rect editorBounds;
+        int resumeTab;
+        internal bool HasPendingWrite => pendingWrite != null;
         List<FrameRow> Selected => rows.Where(x => x.Checked).ToList();
         internal bool OpenLegacy;
         internal FrameEditorWindow() : base("图框编辑")
@@ -112,12 +117,23 @@ namespace XYDSignTool
             Add(detail, tabs);
             Closing += (o, e) =>
             {
-                if (rows.Any(x => x.Dirty) && MessageBox.Show(this, "仍有未应用的草稿。放弃草稿并关闭？", "图框编辑",
+                if (!HasPendingWrite && rows.Any(x => x.Dirty) && MessageBox.Show(this, "仍有未应用的草稿。放弃草稿并关闭？", "图框编辑",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                     e.Cancel = true;
             };
             Loaded += (o, e) => Guard(() =>
             {
+                if (writeReport != null)
+                {
+                    var message = writeReport;
+                    writeReport = null;
+                    RefreshPages();
+                    tabs.SelectedIndex = Selected.Any(x => x.Problems().Any()) ? tabs.Items.Count - 1 :
+                        Math.Min(resumeTab, tabs.Items.Count - 1);
+                    if (grid.SelectedItem != null) grid.ScrollIntoView(grid.SelectedItem);
+                    Report("应用结果", message);
+                    return;
+                }
                 var doc = Application.DocumentManager.MdiActiveDocument;
                 if (doc != null)
                     Load(new[] { new AttributeSource { Document = doc, Path = doc.Name } }, "全部");
@@ -170,9 +186,7 @@ namespace XYDSignTool
                         }
                         // Existing rows (including manual exclusions) were skipped above.
                         r.Checked = true;
-                        r.SelectionChanged = () => { if (!batching) RefreshPages(); };
-                        r.Edited = Update;
-                        rows.Add(r);
+                        Attach(r);
                     }
                 }
                 catch (Exception ex) { issues.Add(s.Path + " · " + ex.Message); }
@@ -182,6 +196,31 @@ namespace XYDSignTool
             RefreshPages();
             if (issues.Count > 0)
                 Report("提取提示", string.Join("\n", issues));
+        }
+        void Attach(FrameRow row)
+        {
+            row.SelectionChanged = () => { if (!batching) RefreshPages(); };
+            row.Edited = Update;
+            rows.Add(row);
+        }
+
+        // AutoCAD disables MDI switches inside ShowModalWindow. Return to the
+        // session command before changing tabs, then reuse the drafts and selection.
+        internal FrameEditorWindow WriteAndResume()
+        {
+            string report;
+            try { report = string.Join("\n", FrameEditing.Write(pendingWrite)); }
+            catch (Exception ex) { report = "写入中断，请核对图纸。\n" + ex.Message; }
+            var next = new FrameEditorWindow
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = editorBounds.Left, Top = editorBounds.Top,
+                Width = editorBounds.Width, Height = editorBounds.Height,
+                WindowState = WindowState, writeReport = report, resumeTab = tabs.SelectedIndex
+            };
+            foreach (var row in rows) next.Attach(row);
+            next.grid.SelectedItem = grid.SelectedItem;
+            return next;
         }
         void Select(Func<FrameRow, bool> match)
         {
@@ -499,6 +538,14 @@ namespace XYDSignTool
                 summary = "手签按姓名匹配。缺签或未选择的位置列入补签，同一人员已有的原签会保留。\n\n" + summary;
             if (!Report("预览修改   /   " + targets.Count + " 张", summary, write) || !write)
                 return;
+            var active = Application.DocumentManager.MdiActiveDocument;
+            if (targets.Any(row => AttributeMappingService.FindOpen(row.Source) is Autodesk.AutoCAD.ApplicationServices.Document doc && doc != active))
+            {
+                pendingWrite = targets;
+                editorBounds = RestoreBounds;
+                Close();
+                return;
+            }
             var details = FrameEditing.Write(targets);
             RefreshPages();
             if (Selected.Any(x => x.Problems().Any()))

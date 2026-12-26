@@ -4,9 +4,26 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
+using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace XYDSignTool
 {
+    // Text metrics and dynamic block evaluation use the current working database,
+    // even when AdjustAlignment is passed an explicit Database.
+    internal sealed class FrameDatabaseScope : IDisposable
+    {
+        readonly Database previous = HostApplicationServices.WorkingDatabase;
+        public FrameDatabaseScope(Database db)
+        {
+            if (previous != db) HostApplicationServices.WorkingDatabase = db;
+        }
+        public void Dispose()
+        {
+            if (HostApplicationServices.WorkingDatabase != previous)
+                HostApplicationServices.WorkingDatabase = previous;
+        }
+    }
+
     internal sealed class FrameRow : INotifyPropertyChanged
     {
         internal FrameTemplate Spec;
@@ -191,6 +208,7 @@ namespace XYDSignTool
         {
             var rules = TitleBlockRecognitionSettings.GetActiveRules();
             var result = new List<FrameRow>();
+            using (new FrameDatabaseScope(db))
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 var layouts = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
@@ -226,8 +244,23 @@ namespace XYDSignTool
         }
         internal static List<string> Write(IEnumerable<FrameRow> rows, IEnumerable<string> libraries = null)
         {
-            var todo = Pending(rows);
+            var documents = Application.DocumentManager;
+            var initial = documents.MdiActiveDocument;
             var report = new List<string>();
+            try { WriteBatch(Pending(rows), libraries, report); }
+            finally
+            {
+                if (initial != null && documents.MdiActiveDocument != initial)
+                {
+                    try { documents.MdiActiveDocument = initial; }
+                    catch (Exception ex) { report.Add("无法切回原图纸 · " + ex.Message); }
+                }
+            }
+            return report;
+        }
+
+        static void WriteBatch(List<FrameRow> todo, IEnumerable<string> libraries, List<string> report)
+        {
             using (var signatures = new FrameSignatures(todo.Any(x => x.SignTasks().Count > 0) ? libraries : Array.Empty<string>()))
             {
                 report.AddRange(signatures.Warnings);
@@ -241,6 +274,15 @@ namespace XYDSignTool
                         List<FrameRow> saved;
                         if (open != null)
                         {
+                            // Native font metrics and the display list also depend on the active
+                            // editor. WorkingDatabase alone is insufficient for an open MDI tab.
+                            var documents = Application.DocumentManager;
+                            if (documents.MdiActiveDocument != open)
+                            {
+                                documents.MdiActiveDocument = open;
+                                if (documents.MdiActiveDocument != open)
+                                    throw new InvalidOperationException("无法激活目标图纸，已跳过。");
+                            }
                             using (open.LockDocument())
                                 saved = Process(open.Database, items, false, signatures);
                             int changed = WrittenCount(items, saved);
@@ -276,7 +318,8 @@ namespace XYDSignTool
                                     string backup = file + ".XYDBackup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".bak";
                                     File.Copy(file, backup, false);
                                     report.Add("已备份 " + backup);
-                                    db.SaveAs(file, version);
+                                    using (new FrameDatabaseScope(db))
+                                        db.SaveAs(file, version);
                                     report.Add(Path.GetFileName(file) + " · " + changed + " 张已保存");
                                 }
                             }
@@ -299,15 +342,26 @@ namespace XYDSignTool
                     }
                 }
             }
-            return report;
         }
 
         internal static List<FrameRow> Process(Database db, List<FrameRow> rows, bool external, FrameSignatures signatures, bool directoryOnly = false)
+        {
+            using (new FrameDatabaseScope(db))
+            {
+                // Only catalog entries can be shared across documents. Release native
+                // geometry before restoring the active drawing or closing a side DWG.
+                try { return WriteDrawing(db, rows, external, signatures, directoryOnly); }
+                finally { signatures.ReleaseGeometry(); }
+            }
+        }
+
+        static List<FrameRow> WriteDrawing(Database db, List<FrameRow> rows, bool external, FrameSignatures signatures, bool directoryOnly)
         {
             var result = new List<FrameRow>();
             var rules = TitleBlockRecognitionSettings.GetActiveRules();
             var superseded = new List<FrameTemplate>();
             var reusable = new Dictionary<string, ObjectId>();
+            var written = new HashSet<ObjectId>();
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 foreach (var row in Pending(rows))
@@ -323,7 +377,7 @@ namespace XYDSignTool
                         throw new InvalidOperationException("图框已改变，请重新提取。" + source.Handle);
                     var tasks = directoryOnly ? new Dictionary<string, string>() : row.SignTasks();
                     var shared = new HashSet<string>(row.Spec.Fields.Where(row.Spec.IsShared).Select(f => f.Tag), StringComparer.OrdinalIgnoreCase);
-                    bool replaced = false;
+                    BlockReference original = null;
                     if (tasks.Count > 0 || row.UpdateLayout || shared.Overlaps(row.Modified) || row.Upgrading ||
                         row.TradeConfirmed.Count > 0 || row.Spec.Fields.Any(f => (f.Kind == "岗位" || f.TradeSlot > 0) && row.Modified.Contains(f.Tag)))
                     {
@@ -340,10 +394,10 @@ namespace XYDSignTool
                             replacement.TransformBy(br.BlockTransform);
                             if (current.Source.Restrictions.Count > 0)
                                 throw new InvalidOperationException("图框含锁定或字段控制属性，已保留原图框。");
-                            replaced = true;
+                            original = br;
+                            replacement.Visible = br.Visible;
                             if (current.Source.BlockName.StartsWith("XYD$FRAME_", StringComparison.Ordinal))
                                 superseded.Add(current.Spec);
-                            br.Erase();
                             br = replacement;
                         }
                     }
@@ -359,13 +413,29 @@ namespace XYDSignTool
                     if (row.Units.Length > 0)
                         FrameTemplate.Set(br, "设计单位", row.Unit);
                     var attrs = AttributeMappingService.ReadAttributes(br, tr);
-                    var target = replaced ? FrameTemplate.Read(br, tr) : row.Spec;
-                    var keys = replaced ? attrs.Keys.Where(row.Values.ContainsKey) : row.Modified;
+                    var target = original != null ? FrameTemplate.Read(br, tr) : row.Spec;
+                    var keys = original != null ? attrs.Keys.Where(row.Values.ContainsKey) : row.Modified;
+                    var keep = original != null && !row.Upgrading && !row.UpdateLayout &&
+                        row.Size == current.Size && row.Unit == current.Unit
+                        ? AttributeMappingService.ReadAttributes(original, tr) : null;
                     foreach (string key in keys)
                     {
                         if (current.Source.Restrictions.TryGetValue(key, out var reason))
                             throw new InvalidOperationException(key + " · " + reason);
                         if (!row.Upgrading && shared.Contains(key)) continue;
+                        // Adding ink must not re-fit unchanged MText or move hand-adjusted labels.
+                        if (keep != null && keep.TryGetValue(key, out var old) && row.Get(key) == current.Get(key))
+                        {
+                            var attr = attrs[key];
+                            if (!attr.IsWriteEnabled) attr.UpgradeOpen();
+                            attr.CopyFrom(old);
+                            // Inactive editors may measure fonts differently. Preserve both
+                            // points unless the old writer left the text origin at its centre.
+                            if (!attr.IsMTextAttribute && attr.HorizontalMode == TextHorizontalMode.TextCenter &&
+                                !string.IsNullOrEmpty(attr.TextString) && attr.Position.IsEqualTo(attr.AlignmentPoint))
+                                attr.AdjustAlignment(db);
+                            continue;
+                        }
                         var field = target.Fields.FirstOrDefault(f => f.Tag == key);
                         FrameNameLayout.Write(attrs[key], row.Get(key), field, target, br, db);
                     }
@@ -373,10 +443,20 @@ namespace XYDSignTool
                     var saved = Capture(db, source.FilePath, layout.LayoutName, br, tr, external, rules);
                     if (saved == null || saved.Size != row.Size || saved.Unit != row.Unit || row.Values.Any(x => saved.Get(x.Key) != x.Value))
                         throw new InvalidOperationException("属性或动态状态写入后校验失败。" + source.Handle);
+                    if (original != null)
+                    {
+                        if (br.OwnerId != original.OwnerId || br.LayerId != original.LayerId || br.Visible != original.Visible ||
+                            !br.BlockTransform.IsEqualTo(original.BlockTransform, new Autodesk.AutoCAD.Geometry.Tolerance(1e-8, 1e-5)) ||
+                            !written.Add(br.ObjectId))
+                            throw new InvalidOperationException("图框位置、图层或实例校验失败，已取消写入。" + source.Handle);
+                        original.Erase();
+                    }
                     result.Add(saved);
                 }
                 if (superseded.Count > 0)
                     FrameSignatures.PurgeReplaced(db, tr, superseded);
+                if (written.Any(id => !id.IsValid || id.IsErased || id.IsEffectivelyErased))
+                    throw new InvalidOperationException("加签后的图框不完整，已取消写入。");
                 tr.Commit();
             }
             return result;
