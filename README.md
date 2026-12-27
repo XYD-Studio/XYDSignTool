@@ -4,7 +4,7 @@ XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于铁�
 
 **V2.2.0 铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
 
-当前版本 **V2.2.0 / 2.2.0.0**。[V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+当前发布版 **[V2.2.0-r2](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.2.0-r2)**，程序集版本为 2.2.0.0。[属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -101,7 +101,7 @@ ZF-XQ-01~03
 
 运行 `XYD_TITLEBLOCK_EDIT`，逐行修改图号、图名、比例，批量同步项目资料、手签、会签日期和修订记录。新提取的图框默认全选，重复添加保留原选择。只应用当前勾选且有改动的图框。打开的图纸由用户保存，未打开的本地文件在保存前自动备份。
 
-制作图框时可将属性字体统一为宋体，并为建设单位、项目名称和图纸名称框选换行区域。编辑时长名称自动换行，按 `Alt+Enter` 可指定断行。手签、会签和已有图框升级详见 [属性图框教程](Docs/V2.1.0发布说明.md)。
+制作属性图框时可添加自定义属性。加长图幅可沿用标准图幅的文字和手签位置，也可逐项解除继承。每个文字属性都能单独设置换行和宽度因子。图框编辑支持点选外部属性块样本、手动换行和超框确认。原始样板有改动时，请先点击“检查全部规格”，按提示处理失效图元。详见[属性图框制作与编辑](Docs/属性图框制作与编辑.md)。
 
 插入图框后，可以将图框中的图号、图名、比例等属性文字手动调整到公司图框中对应的位置，但不要炸开图框，否则属性块信息可能丢失，影响后续识别、目录生成和批量出图。
 
@@ -146,13 +146,13 @@ ZF-XQ-01~03
 以下命令生成四段托管 DLL、两个原生组件和统一安装包。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
+powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.2.0-Frame-HandleFix
 ```
 
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V2.2.0_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.2.0-Frame-HandleFix_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发

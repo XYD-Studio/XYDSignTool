@@ -25,7 +25,18 @@ namespace XYDSignTool
         public int Justification { get; set; } = (int)AttachmentPoint.MiddleCenter;
         public bool IsSign => Kind == "岗位" || Kind == "会签";
         internal bool IsLongName => Kind == "文字" && (Purpose == "项目名称" || Purpose == "建设单位");
-        internal bool CanWrap => IsLongName || Kind == "文字" && Purpose == "图纸名称";
+        [System.ComponentModel.DefaultValue(false)]
+        public bool WidthSpecifiedByUser { get; set; }
+        [System.ComponentModel.DefaultValue(false)]
+        public bool HeightSpecifiedByUser { get; set; }
+        public bool AllowWrap { get; set; }
+        internal bool CanWrap => Kind == "文字" && AllowWrap;
+        internal void CenterInWrapBox()
+        {
+            Rotation = 0;
+            Justification = (int)AttachmentPoint.MiddleCenter;
+        }
+        internal bool WasWrappable => IsLongName || Kind == "文字" && Purpose == "图纸名称";
         public int TradeSlot { get; set; }
     }
 
@@ -33,6 +44,14 @@ namespace XYDSignTool
     {
         public string Tag { get; set; }
         public string TextHandle { get; set; }
+        [System.ComponentModel.DefaultValue(false)]
+        public bool Fixed { get; set; }
+        [System.ComponentModel.DefaultValue(false)]
+        public bool Inherited { get; set; }
+        public string SourceTextHandle { get; set; }
+        [System.ComponentModel.DefaultValue(false)]
+        public bool NeedsReview { get; set; }
+        internal FramePosition Copy() => (FramePosition)MemberwiseClone();
         public double X { get; set; }
         public double Y { get; set; }
         public double SignX { get; set; }
@@ -53,6 +72,7 @@ namespace XYDSignTool
     public class FrameSheet
     {
         public string Size { get; set; }
+        public string SourceSize { get; set; }
         public double Left { get; set; }
         public double Bottom { get; set; }
         public double Width { get; set; }
@@ -63,6 +83,11 @@ namespace XYDSignTool
         public List<FramePosition> Points { get; set; } = new List<FramePosition>();
         public List<string> Handles { get; set; } = new List<string>();
         public FramePosition Find(string tag) => Points.FirstOrDefault(x => x.Tag == tag);
+        internal bool ContainsLocalPoint(double x, double y) =>
+            x >= Left - .01 && y >= Bottom - .01 && x <= Left + Width + .01 && y <= Bottom + Height + .01;
+        internal bool FitsWrapBox(FramePosition p) => p.HasWrapBox &&
+            ContainsLocalPoint(p.X - p.WrapWidth / 2, p.Y - p.WrapHeight / 2) &&
+            ContainsLocalPoint(p.X + p.WrapWidth / 2, p.Y + p.WrapHeight / 2);
     }
     public class FrameStamp
     {
@@ -140,12 +165,25 @@ namespace XYDSignTool
         internal static readonly string[] Trades = { "建筑", "结构", "给排水", "暖通", "电气", "智能化", "总图", "燃气" };
         internal static readonly string[] RevisionColumns = { "版本号", "日期", "备注" };
         internal static readonly XmlSerializer Serializer = new XmlSerializer(typeof(FrameTemplate));
-        internal string Tag(string purpose) => Fields.FirstOrDefault(x => x.Purpose == purpose && x.Row == 0)?.Tag;
+        internal string Tag(string purpose) => Fields.FirstOrDefault(x => x.Kind == "文字" && x.Purpose == purpose && x.Row == 0)?.Tag;
+        internal FrameField DateFor(FrameField sign) => Fields.FirstOrDefault(x => x.Kind == "会签日期" &&
+            (sign.TradeSlot > 0 ? x.TradeSlot == sign.TradeSlot : x.TradeSlot == 0 && !string.IsNullOrEmpty(sign.Purpose) && x.Purpose == sign.Purpose));
         internal string RevisionTag(string purpose, int row) => Fields.FirstOrDefault(x => x.Row == row && x.Purpose == purpose)?.Tag;
+        // Previous templates stored the choice only as per-sheet rectangles.
+        internal void RestoreWrapSettings()
+        {
+            if (LayoutVersion < 3) return;
+            foreach (var f in Fields.Where(x => x.WasWrappable && !x.AllowWrap))
+                if (Sheets.Any(sh => sh.Find(f.Tag)?.HasWrapBox == true)) f.AllowWrap = true;
+        }
         internal static FrameTemplate Load(Stream s)
         {
             using (var reader = XmlReader.Create(s, new XmlReaderSettings { XmlResolver = null, DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 4000000 }))
-                return (FrameTemplate)Serializer.Deserialize(reader);
+            {
+                var result = (FrameTemplate)Serializer.Deserialize(reader);
+                result.RestoreWrapSettings();
+                return result;
+            }
         }
         internal FrameTemplate Copy()
         {
@@ -249,10 +287,14 @@ namespace XYDSignTool
                     }
             throw new ArgumentException("缺少动态属性：" + key);
         }
-        internal void Validate()
+        internal static bool ValidFactor(double value) => value >= 0.01 && value <= 100;
+        internal void Validate() => ValidateForExport(null);
+
+        internal void ValidateForExport(Action<FrameSheet, FrameField> locate)
         {
             if (string.IsNullOrWhiteSpace(Name) || Sheets.Count == 0 || Fields.Count == 0)
                 throw new InvalidDataException("请指定图块名、图幅和属性。");
+            RestoreWrapSettings();
             SymbolUtilityServices.ValidateSymbolName(Name, false);
             if (Sheets.Any(s => string.IsNullOrWhiteSpace(s.Size) || s.Size.IndexOfAny(new[] { '\r', '\n' }) >= 0 || s.Width <= 0 || s.Height <= 0)
                 || Sheets.GroupBy(s => s.Size, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
@@ -263,15 +305,13 @@ namespace XYDSignTool
                 throw new InvalidDataException("可编辑专业名称需要正整数会签栏号。");
             foreach (var group in Fields.Where(f => f.TradeSlot > 0).GroupBy(f => f.TradeSlot))
             {
-                if (group.Count() != 4 || new[] { "专业中文", "专业英文", "会签", "会签日期" }.Any(k => group.Count(f => f.Kind == k) != 1) ||
-                    group.First(f => f.Kind == "会签").Purpose != group.First(f => f.Kind == "会签日期").Purpose)
-                    throw new InvalidDataException("请为会签栏 " + group.Key + " 配齐专业中文、专业英文、会签及日期，且会签与日期用途相同。");
+                var kinds = group.Any(f => f.Kind.StartsWith("专业"))
+                    ? new[] { "专业中文", "专业英文", "会签", "会签日期" } : new[] { "会签", "会签日期" };
+                if (group.Count() != kinds.Length || kinds.Any(k => group.Count(f => f.Kind == k) != 1))
+                    throw new InvalidDataException("请为会签栏 " + group.Key + " 配齐各一项：" + string.Join("、", kinds));
             }
-            if (Fields.Where(f => f.Row > 0 || BaseFields.Contains(f.Purpose)).GroupBy(f => new { f.Row, f.Purpose }).Any(g => g.Count() > 1))
-                throw new InvalidDataException("同一用途不能重复绑定。");
-            if (Fields.Where(f => f.Kind == "文字" || f.Kind == "会签" || f.Kind == "会签日期")
-                .GroupBy(f => new { f.Kind, f.Purpose }).Any(g => g.Count() > 1))
-                throw new InvalidDataException("同类型的文字或会签字段请分别填写不同的用途。");
+            if (Fields.Where(f => f.Kind == "修订").GroupBy(f => new { f.Row, f.Purpose }).Any(g => g.Count() > 1))
+                throw new InvalidDataException("同一修订行不能有重复的列。");
             if (Fields.Any(f => f.IsSign) && (string.IsNullOrWhiteSpace(SignaturePattern) || !SignaturePattern.Contains("{姓名}")))
                 throw new InvalidDataException("请在手签块名中包含 {姓名}。");
             foreach (var s in Sheets)
@@ -279,22 +319,28 @@ namespace XYDSignTool
                     throw new InvalidDataException(s.Size + " 有文字重复绑定。");
             foreach (var f in Fields)
             {
-                bool wrap = (CompactProperties && f.IsLongName || LayoutVersion >= 3 && f.CanWrap) && Sheets.Any(s => s.Find(f.Tag)?.HasWrapBox == true);
-                if (wrap && (Math.Abs(f.Rotation) > 1e-7 || f.Justification != (int)AttachmentPoint.MiddleCenter))
-                    throw new InvalidDataException(f.Tag + " 的换行区域需要水平居中文字。");
-                if (string.IsNullOrWhiteSpace(f.Purpose) || (f.Kind == "修订" ? (f.Row <= 0 || !RevisionColumns.Contains(f.Purpose)) : f.Row != 0))
-                    throw new InvalidDataException("请检查属性用途和修订行号：" + f.Tag);
-                if (string.IsNullOrWhiteSpace(f.Tag) || f.Tag.Any(char.IsWhiteSpace) || f.Tag.IndexOfAny(new[] { '=', ',', ';', '|' }) >= 0 || f.Height <= 0)
-                    throw new InvalidDataException("请检查属性名称及字高：" + f.Tag);
+                bool wrap = LayoutVersion >= 3 && f.CanWrap || CompactProperties && f.IsLongName && Sheets.Any(s => s.Find(f.Tag)?.HasWrapBox == true);
+                if (f.Kind == "修订" ? (f.Row <= 0 || !RevisionColumns.Contains(f.Purpose)) : f.Row != 0)
+                    throw new InvalidDataException("请检查修订列及行号：" + f.Tag);
+                if (string.IsNullOrWhiteSpace(f.Tag) || f.Tag.Any(char.IsWhiteSpace) || f.Tag.IndexOfAny(new[] { '=', ',', ';', '|' }) >= 0 || !(f.Height > 0) || double.IsInfinity(f.Height) || !ValidFactor(f.WidthFactor))
+                    throw new InvalidDataException("请检查属性名称、字高和宽度因子：" + f.Tag);
                 foreach (var s in Sheets)
                 {
                     var pt = s.Find(f.Tag);
+                    if (pt?.NeedsReview == true)
+                    {
+                        locate?.Invoke(s, f);
+                        throw new InvalidDataException($"{s.Size} 的“{f.Tag}”需要核对原文字。请点击“指定原文字”或“确认空白”。");
+                    }
                     if (pt == null || !pt.Hidden && f.IsSign && (pt.Width <= 0 || pt.Height <= 0))
                         throw new InvalidDataException(s.Size + " 缺少定位：" + f.Tag);
-                    if (wrap && !pt.Hidden && (!pt.HasWrapBox ||
-                        pt.X - pt.WrapWidth / 2 < s.Left - .01 || pt.X + pt.WrapWidth / 2 > s.Left + s.Width + .01 ||
-                        pt.Y - pt.WrapHeight / 2 < s.Bottom - .01 || pt.Y + pt.WrapHeight / 2 > s.Bottom + s.Height + .01))
-                        throw new InvalidDataException(s.Size + " 的 " + f.Tag + " 需要在外框内指定换行区域。");
+                    if (wrap && !pt.Hidden && !s.FitsWrapBox(pt))
+                    {
+                        var source = pt.Inherited ? ParentOf(s) ?? s : s;
+                        locate?.Invoke(source, f);
+                        string reason = pt.HasWrapBox ? "的换行区域超出外框" : "尚未框选换行区域";
+                        throw new InvalidDataException($"{s.Size} 的“{f.Tag}”{reason}。请在 {source.Size} 的“定位文字与手签”中点击“框选换行区域”，框出填写格内侧的两个对角。");
+                    }
                     if (!pt.Hidden && f.IsSign)
                     {
                         double w = (Math.Abs(Math.Cos(pt.Rotation)) * pt.Width + Math.Abs(Math.Sin(pt.Rotation)) * pt.Height) / 2;
@@ -302,9 +348,12 @@ namespace XYDSignTool
                         if (pt.SignX - w < s.Left - .01 || pt.SignX + w > s.Left + s.Width + .01 || pt.SignY - h < s.Bottom - .01 || pt.SignY + h > s.Bottom + s.Height + .01)
                             throw new InvalidDataException(s.Size + " 手签超出外框：" + f.Tag);
                     }
-                    if (!pt.Hidden && (pt.X < s.Left - .01 || pt.Y < s.Bottom - .01 || pt.X > s.Left + s.Width + .01 || pt.Y > s.Bottom + s.Height + .01))
+                    if (!pt.Hidden && !s.ContainsLocalPoint(pt.X, pt.Y))
                         throw new InvalidDataException(s.Size + " 文字超出外框：" + f.Tag);
                 }
+                // A user-defined rectangle supplies the alignment for the generated
+                // attribute, independent of the original text or an older XML's angle.
+                if (wrap && Sheets.Any(s => !s.Find(f.Tag).Hidden)) f.CenterInWrapBox();
             }
         }
     }

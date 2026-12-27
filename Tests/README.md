@@ -1,5 +1,22 @@
 # 本地回归与验证记录
 
+## 属性图框制作与编辑
+
+使用 AutoCAD 2024 和 VS 2022。先准备待验 DLL，再依次运行以下命令。脚本需要对 AutoCAD 的 ApplicationPlugins 临时测试目录有写权限。测试全程使用生成的样图，桌面验证另开 CAD 进程。
+
+```powershell
+pwsh -NoProfile -File ./Tests/Run-V13Tests.ps1
+pwsh -NoProfile -File ./Tests/Run-V16Tests.ps1 -PluginPath ./Installer/Build/XYDSignTool.bundle/Contents/AutoCAD2021-2024/XYDSignTool.dll
+# 将参数替换为上条命令输出的本次测试目录
+pwsh -NoProfile -File ./Tests/Run-FrameDesktopTests.ps1 -Fixture ./artifacts/v16-tests/<本次目录名>
+```
+
+- V13 重新编译工作区代码，检查映射、已打开及本地文件的写回、手签和打印等已有功能。
+- V16 指向本次构建的实际插件。请按构建位置调整 `-PluginPath`。测试记录插件 SHA256，覆盖 A2 系列位置联动、XML、动态及独立块、宽度因子与换行、实际属性提取和旧版升级。样图与结果写到独立目录。
+- 桌面脚本读取 V16 生成的 `width.dwg`，通过单独命名的程序集测试同一源码。检查制作向导的自定义属性、继承与解除，图框编辑的单张选择、多值、超框返回、确认写入及 PDF 输出。检查输出目录中的 PNG、`desktop.txt` 和 `frame.pdf`。样板定位和外部图框的鼠标点选仍需人工实图验证。
+
+操作说明见 [属性图框制作与编辑](../Docs/属性图框制作与编辑.md)。
+
 ## V1.4 批量嵌图
 
 AutoCAD 2024 桌面实测包含两张 `320 × 240` 小图、两张 `6000 × 4000` 大图（72 MB TIFF 和 12 MB JPEG）及混排坏图。模型空间和布局空间各获得 7 张逻辑图片，大图每组 96 个内嵌 OLE 分块。一次 CAD `U` 同时撤销整个测试批次中的单张和分块组。

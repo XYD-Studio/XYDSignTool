@@ -61,7 +61,7 @@ if (Test-Path -LiteralPath $taskResults) { Remove-Item -LiteralPath $taskResults
 $env:XYD_V13_TEST_ROOT = $taskRepo
 $taskTolerance = Join-Path $env:APPDATA 'XYDSignTool/LineTolerance.txt'
 $taskPreviousTolerance = if (Test-Path -LiteralPath $taskTolerance) { [IO.File]::ReadAllBytes($taskTolerance) } else { $null }
-$taskProcess = Start-Process -FilePath (Join-Path $AutoCadRoot 'accoreconsole.exe') -WorkingDirectory $taskStage -ArgumentList @('/i', ('"' + (Join-Path $taskStage 'input.dwg') + '"'), '/s', ('"' + (Join-Path $taskStage 'run.scr') + '"'), '/l', 'en-US') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskStage 'console.txt') -RedirectStandardError (Join-Path $taskStage 'errors.txt')
+$taskProcess = Start-Process -FilePath (Join-Path $AutoCadRoot 'accoreconsole.exe') -WorkingDirectory $taskOutput -ArgumentList @('/i', ('"' + (Join-Path $taskStage 'input.dwg') + '"'), '/s', ('"' + (Join-Path $taskStage 'run.scr') + '"'), '/l', 'en-US') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskStage 'console.txt') -RedirectStandardError (Join-Path $taskStage 'errors.txt')
 try { if (-not $taskProcess.WaitForExit(55000)) { Stop-Process -Id $taskProcess.Id; throw "AutoCAD test timeout. Logs: $taskOutput" } }
 finally {
     if ($null -ne $taskPreviousTolerance) { [IO.File]::WriteAllBytes($taskTolerance, $taskPreviousTolerance) }

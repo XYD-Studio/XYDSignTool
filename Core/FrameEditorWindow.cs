@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
 using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace XYDSignTool
@@ -15,6 +16,8 @@ namespace XYDSignTool
     {
         readonly ObservableCollection<FrameRow> rows = new ObservableCollection<FrameRow>();
         readonly DataGrid grid = Table();
+        readonly HashSet<string> samples = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly List<Tuple<AttributeSource, string>> opened = new List<Tuple<AttributeSource, string>>();
         readonly TabControl tabs = new TabControl();
         readonly TextBlock counts, preview;
         bool batching;
@@ -29,6 +32,7 @@ namespace XYDSignTool
         {
             var header = Docked(Root, new WrapPanel(), Dock.Top);
             ButtonFor(header, "添加打开的图纸 / 本地 DWG", Sources, true);
+            ButtonFor(header, "点选图框样本", PickSample).ToolTip = "仅在本次选入的图纸中识别同名属性块";
             ButtonFor(header, "全选", () => Select(x => true));
             ButtonFor(header, "仅勾选当前行", () => Select(x => x == grid.SelectedItem));
             ButtonFor(header, "仅勾选同一图纸", () =>
@@ -57,8 +61,8 @@ namespace XYDSignTool
             grid.RowHeight = double.NaN;
             grid.PreparingCellForEdit += (o, e) =>
             {
-                if ((string)e.Column.Header == "图纸名称" && e.EditingElement is TextBox box &&
-                    e.Row.Item is FrameRow row && row.CanWrap(row.Spec.Tag("图纸名称"))) AllowBreak(box);
+                if (e.EditingElement is TextBox box && e.Row.Item is FrameRow row &&
+                    row.CanWrap(row.Spec.Tag((string)e.Column.Header))) AllowBreak(box);
             };
             grid.Columns.Add(new DataGridCheckBoxColumn
             {
@@ -155,6 +159,35 @@ namespace XYDSignTool
             if (selector.Accepted)
                 Load(selector.Sources.Where(x => x.Selected), selector.Scope);
         }
+        void PickSample()
+        {
+            Commit();
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            if (doc == null) throw new InvalidOperationException("请先打开图框所在的图纸。");
+            string name;
+            using (doc.LockDocument())
+            using (doc.Editor.StartUserInteraction(this))
+            {
+                var options = new PromptEntityOptions("\n选择要识别的图框属性块：");
+                options.SetRejectMessage("\n请选择带属性的图块。");
+                options.AddAllowedClass(typeof(BlockReference), true);
+                var selected = doc.Editor.GetEntity(options);
+                if (selected.Status != PromptStatus.OK) return;
+                using (var tr = doc.Database.TransactionManager.StartTransaction())
+                {
+                    var br = (BlockReference)tr.GetObject(selected.ObjectId, OpenMode.ForRead);
+                    if (br.AttributeCollection.Count == 0)
+                        throw new InvalidOperationException("所选图块不含属性。");
+                    name = AttributeMappingService.EffectiveName(br, tr);
+                    tr.Commit();
+                }
+            }
+            samples.Add(name);
+            int before = rows.Count;
+            foreach (var group in opened.GroupBy(item => item.Item2).ToArray())
+                Load(group.Select(item => item.Item1), group.Key);
+            MessageBox.Show(this, $"样本 {name}，已新增 {rows.Count - before} 个图框。已有的选择和草稿已保留。", "图框识别");
+        }
         void Load(IEnumerable<AttributeSource> sources, string scope)
         {
             var issues = new List<string>();
@@ -163,15 +196,17 @@ namespace XYDSignTool
             {
                 try
                 {
+                    if (!opened.Any(item => item.Item2 == scope && AttributeMappingService.SamePath(s.Path, item.Item1.Path)))
+                        opened.Add(Tuple.Create(s, scope));
                     List<FrameRow> data;
                     if (s.Document != null)
                         using (s.Document.LockDocument())
-                            data = FrameEditing.Scan(s.Document.Database, s.Document.Name, false, scope, issues);
+                            data = FrameEditing.ScanWithSamples(s.Document.Database, s.Document.Name, false, scope, issues, samples);
                     else
                         using (var db = new Database(false, true))
                         {
                             db.ReadDwgFile(s.Path, FileShare.Read, true, "");
-                            data = FrameEditing.Scan(db, s.Path, true, scope, issues);
+                            data = FrameEditing.ScanWithSamples(db, s.Path, true, scope, issues, samples);
                         }
                     foreach (var r in data)
                     {
@@ -218,6 +253,8 @@ namespace XYDSignTool
                 Width = editorBounds.Width, Height = editorBounds.Height,
                 WindowState = WindowState, writeReport = report, resumeTab = tabs.SelectedIndex
             };
+            next.samples.UnionWith(samples);
+            next.opened.AddRange(opened);
             foreach (var row in rows) next.Attach(row);
             next.grid.SelectedItem = grid.SelectedItem;
             return next;
@@ -239,7 +276,7 @@ namespace XYDSignTool
             var r = grid.SelectedItem as FrameRow ?? Selected.FirstOrDefault();
             if (r == null)
             {
-                preview.Text = "未找到图框。可添加图纸，或通过原有图框映射读取其他属性块。";
+                preview.Text = "未找到图框。可添加图纸，或点击“点选图框样本”识别其他单位的同名属性块。";
                 return;
             }
             preview.Text = "当前行图签    " + (r.Checked ? "已勾选" : "未勾选") + "\n" + r.Drawing + " / " + r.Layout +
@@ -274,6 +311,20 @@ namespace XYDSignTool
                 Update();
             });
             input.IsEnabled = targets.Count > 0;
+            if (targets.Count == 0)
+            {
+                var reasons = set.Where(r => key(r) != null && r.Source.Restrictions.ContainsKey(key(r)))
+                    .Select(r => r.Source.Restrictions[key(r)]).Distinct().ToArray();
+                if (reasons.Length > 0)
+                {
+                    input.IsEnabled = true;
+                    input.IsReadOnly = true;
+                    input.Text = Common(set.Where(r => key(r) != null).Select(r => r.Get(key(r))));
+                    input.ToolTip = string.Join("、", reasons);
+                    Label(line, "只读 · " + input.ToolTip, 210);
+                    return;
+                }
+            }
             if (wrap)
             {
                 input.TextWrapping = TextWrapping.Wrap;
@@ -346,6 +397,51 @@ namespace XYDSignTool
             combo.IsEnabled = options.Length > 0;
             Label(line, options.Length == 0 ? "无共同选项，请分组勾选" : "可改 " + supported.Count + " 张");
         }
+        void WidthPage(List<FrameRow> set)
+        {
+            var page = Page(tabs, "文字宽度");
+            Label(page, "按属性名修改勾选图框的宽度因子。只选一张可单独调整。保留“〈多值〉”时各图沿用原值。", double.NaN, true);
+            var head = Bar(page);
+            Label(head, "属性名", 195, true);
+            Label(head, "宽度因子", 105, true);
+            Label(head, "可修改", 116, true);
+            Label(head, "当前内容", 310, true);
+            foreach (var tag in set.SelectMany(r => r.Widths.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var matches = set.Where(r => r.Widths.ContainsKey(tag)).ToList();
+                var edit = matches.Where(r => !r.Source.Restrictions.ContainsKey(tag)).ToList();
+                var line = Bar(page);
+                Label(line, tag, 195);
+                string Current() => Common((edit.Count > 0 ? edit : matches).Select(r => r.WidthFor(tag).ToString("0.########")));
+                var input = Input(line, Current(), 109);
+                input.IsEnabled = edit.Count > 0;
+                input.GotKeyboardFocus += (o, e) => input.SelectAll();
+                input.LostKeyboardFocus += (o, e) =>
+                {
+                    if (input.Text == Current()) return;
+                    if (!double.TryParse(input.Text, out var factor) || !FrameTemplate.ValidFactor(factor))
+                    {
+                        input.Text = Current();
+                        MessageBox.Show("宽度因子须为 0.01 到 100 的数字，已保留原值。");
+                        return;
+                    }
+                    batching = true;
+                    try { foreach (var r in edit) r.SetWidth(tag, factor); }
+                    finally { batching = false; }
+                    input.Text = Current();
+                    Update();
+                };
+                Label(line, $"{edit.Count} / {set.Count} 张", 116);
+                string ContentText() => Common(matches.Select(r => r.Get(tag)));
+                var value = Label(line, ContentText(), 338);
+                page.IsVisibleChanged += (sender, args) => { if (page.IsVisible) value.Text = ContentText(); };
+                ButtonFor(line, "还原", () =>
+                {
+                    foreach (var r in edit) r.SetWidth(tag, r.OriginalWidths[tag]);
+                    input.Text = Current();
+                });
+            }
+        }
         void RefreshPages()
         {
             int current = Math.Max(0, tabs.SelectedIndex);
@@ -382,19 +478,23 @@ namespace XYDSignTool
             }
             Dynamic(info, set, false);
             Dynamic(info, set, true);
-            if (set.Any(r => r.Spec.LayoutVersion >= 3))
-                Label(info, "图名可双击上方单元格编辑。图名、建设单位、项目名称可用 Alt+Enter 指定换行，超长行会自动缩小。");
+            if (set.Any(r => r.Multiline.Count > 0))
+                Label(info, "换行属性支持 Alt+Enter 手动分行。字高保持不变，在“文字宽度”中调整宽度因子。");
             if (set.Any(r => r.Sizes.Length > 1))
                 Label(info, "只改设计单位时，各图幅保持不变。单张切换图幅可在 CAD 中选中图框，点击下边线上的下拉夹点。");
             var fields = set.SelectMany(x => x.Spec.Fields).ToList();
-            foreach (var purpose in fields.Where(x => x.Kind == "文字").Select(x => x.Purpose ?? x.Tag).Distinct()
-                .Except(new[] { "图纸编号", "图纸名称", "图纸比例" }))
+            foreach (var tag in fields.Where(x => x.Kind == "文字").Select(x => x.Tag).Distinct(StringComparer.OrdinalIgnoreCase))
             {
+                var matches = set.Where(r => r.Widths.ContainsKey(tag) &&
+                    !FrameTemplate.SheetFields.Any(role => string.Equals(r.Spec.Tag(role), tag, StringComparison.OrdinalIgnoreCase))).ToList();
+                if (matches.Count == 0) continue;
                 var line = Bar(info);
-                Label(line, purpose, 116);
-                bool wrap = purpose == "项目名称" || purpose == "建设单位";
-                Edit(line, set, r => r.Spec.Fields.FirstOrDefault(f => f.Kind == "文字" && (f.Purpose ?? f.Tag) == purpose)?.Tag, wrap ? 408 : 330, wrap);
+                Label(line, tag, 162);
+                bool wrap = matches.All(r => r.CanWrap(tag));
+                Edit(line, matches, r => tag, wrap ? 368 : 330, wrap);
+                Label(line, $"可改 {matches.Count(r => !r.Source.Restrictions.ContainsKey(tag))} / {set.Count} 张");
             }
+            WidthPage(set);
             foreach (string kind in new[] { "岗位", "会签" })
             {
                 var page = Page(tabs, kind == "岗位" ? "岗位手签" : "专业会签");
@@ -426,18 +526,17 @@ namespace XYDSignTool
                 {
                     var line = Bar(page);
                     int slot = fields.Where(f => f.Kind == kind && f.Tag == tag).Max(f => f.TradeSlot);
-                    Label(line, slot > 0 ? "会签 " + slot : tag, 104);
+                    Label(line, slot > 0 && fields.Any(p => p.TradeSlot == slot && p.Kind == "专业中文") ? "会签 " + slot : tag, 104);
                     var matches = set.Where(r => r.Spec.Fields.Any(f => f.Kind == kind && f.Tag == tag)).ToList();
                     Edit(line, matches, r => tag, 134);
                     if (kind == "会签")
-                        Edit(line, matches, r => r.Spec.Fields.FirstOrDefault(f => f.Kind == "会签日期" &&
-                        f.Purpose == r.Spec.Fields.FirstOrDefault(a => a.Tag == tag)?.Purpose)?.Tag, 121);
+                        Edit(line, matches, r => r.Spec.DateFor(r.Spec.Fields.First(a => a.Tag == tag))?.Tag, 121);
                     Label(line, Common(matches.Select(x => State(x, tag))), 76);
                     ButtonFor(line, "加签", () => Queue(kind, "加签", tag));
                     ButtonFor(line, "移除", () => Queue(kind, "移除", tag));
                     ButtonFor(line, "选手签", () => PickGroup(matches, tag));
                     ButtonFor(line, "撤销操作", () => Queue(kind, null, tag));
-                    if (slot > 0)
+                    if (slot > 0 && matches.Any(r => LabelTag(r, slot, "专业中文") != null))
                     {
                         var labels = Bar(page);
                         Label(labels, "专业中文", 104);
@@ -453,12 +552,16 @@ namespace XYDSignTool
                         });
                     }
                 }
-                foreach (string tag in fields.Where(x => x.Kind == "会签日期" && kind == "会签" && !fields.Any(f => f.Kind == "会签" && f.Purpose == x.Purpose)).Select(x => x.Tag).Distinct())
-                {
-                    var line = Bar(page);
-                    Label(line, tag, 104);
-                    Edit(line, set, r => tag, 121);
-                }
+                if (kind == "会签")
+                    foreach (string tag in fields.Where(x => x.Kind == "会签日期").Select(x => x.Tag).Distinct())
+                    {
+                        var matches = set.Where(r => r.Spec.Fields.Any(f => f.Kind == "会签日期" && f.Tag == tag) &&
+                            !r.Spec.Fields.Any(f => f.Kind == "会签" && r.Spec.DateFor(f)?.Tag == tag)).ToList();
+                        if (matches.Count == 0) continue;
+                        var line = Bar(page);
+                        Label(line, tag, 104);
+                        Edit(line, matches, r => tag, 121);
+                    }
             }
             var rev = Page(tabs, "版本记录");
             Label(rev, "独立于标题栏的当前版本和出图日期。超出版面容量的行仍然保存。", double.NaN, true);
@@ -536,7 +639,11 @@ namespace XYDSignTool
                 (r.Source.OpenDatabase == null ? "    备份后保存" : "    更新内存，等待保存") + "\n    " + string.Join("\n    ", r.Changes())));
             if (targets.Any(x => x.SignTasks().Count > 0))
                 summary = "手签按姓名匹配。缺签或未选择的位置列入补签，同一人员已有的原签会保留。\n\n" + summary;
-            if (!Report("预览修改   /   " + targets.Count + " 张", summary, write) || !write)
+            var warnings = FrameRow.CheckLayouts(targets);
+            if (warnings.Count > 0)
+                summary = "文字区域检查　" + warnings.Count + " 项\n" + string.Join("\n", warnings) +
+                    "\n\n可返回调整断行或宽度因子。确认继续将保留当前字高、字宽和断行，超框内容可能压线。\n\n" + summary;
+            if (!Report("预览修改   /   " + targets.Count + " 张", summary, write, warnings.Count > 0 ? "保留排版并继续写入" : "确认应用") || !write)
                 return;
             var active = Application.DocumentManager.MdiActiveDocument;
             if (targets.Any(row => AttributeMappingService.FindOpen(row.Source) is Autodesk.AutoCAD.ApplicationServices.Document doc && doc != active))

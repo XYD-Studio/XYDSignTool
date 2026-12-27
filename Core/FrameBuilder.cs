@@ -15,7 +15,7 @@ namespace XYDSignTool
         public double Y { get; set; }
         public double Scale { get; set; } = 1;
     }
-    internal static class FrameBuilder
+    internal static partial class FrameBuilder
     {
         internal static BlockTableRecord Define(Database db, Transaction tr, string name)
         {
@@ -31,7 +31,6 @@ namespace XYDSignTool
             tr.AddNewlyCreatedDBObject(entity, true);
             return entity.Handle.ToString();
         }
-        internal static ObjectId Resolve(Database d, string h) => d.GetObjectId(false, new Handle(Convert.ToInt64(h, 16)), 0);
         internal static ObjectId Clone(Database src, ObjectId from, ObjectId to)
         {
             var map = new IdMapping();
@@ -40,9 +39,10 @@ namespace XYDSignTool
         }
         internal static void Paste(Database src, Transaction tr, BlockTableRecord def, FrameSheet sheet)
         {
-            var outlines = sheet.Handles.Except(sheet.Points.Select(p => p.TextHandle), StringComparer.OrdinalIgnoreCase).Select(h => Resolve(src, h)).ToArray();
-            if (outlines.Length == 0)
-                throw new InvalidDataException(sheet.Size + " 没有选中图框线条。");
+            var outlines = OutlineIds(src, sheet, out var missing);
+            // Recheck at the point of cloning, including callers outside the wizard.
+            if (missing.Count > 0)
+                throw new InvalidDataException(DescribeMissing(sheet, missing) + " 请先在制作向导中检查全部规格。");
             var ids = new ObjectIdCollection(outlines);
             var map = new IdMapping();
             src.WblockCloneObjects(ids, def.ObjectId, map, DuplicateRecordCloning.Ignore, false);
@@ -77,6 +77,7 @@ namespace XYDSignTool
         }
         internal static void Export(Database src, FrameTemplate original, string output)
         {
+            original.ResolvePositions(src);
             original.Validate();
             if (File.Exists(output))
                 throw new IOException("目标文件已存在，请另选文件名。");
@@ -131,7 +132,11 @@ namespace XYDSignTool
                     foreach (var sheet in spec.Sheets)
                     {
                         var outlines = Define(d, tr, spec.SlotPrefix + "P" + i);
-                        Paste(src, tr, outlines, sheet);
+                        try { Paste(src, tr, outlines, sheet); }
+                        catch (Autodesk.AutoCAD.Runtime.Exception ex)
+                        {
+                            throw new InvalidDataException(sheet.Size + " 复制样板图元失败，请在“选取样板”页重选该规格图元。" + ex.Message, ex);
+                        }
                         var marks = Define(d, tr, spec.SlotPrefix + "S" + i);
                         var set = new List<string>();
                         foreach (var sub in new[] { outlines, marks })
@@ -185,7 +190,7 @@ namespace XYDSignTool
                             att.AlignmentPoint = pt;
                         if (!string.IsNullOrEmpty(f.Layer) && originalLayers.Has(f.Layer))
                             att.LayerId = layers.Has(f.Layer) ? layers[f.Layer] : Clone(src, originalLayers[f.Layer], d.LayerTableId);
-                        if (spec.LayoutVersion >= 3 && f.CanWrap && pts[0].HasWrapBox)
+                        if (spec.LayoutVersion >= 3 && f.CanWrap && pts.Any(p => p.HasWrapBox && !p.Hidden))
                         {
                             att.IsMTextAttributeDefinition = true;
                             using (var mt = att.MTextAttributeDefinition)
@@ -195,10 +200,10 @@ namespace XYDSignTool
                                 mt.Location = pt;
                                 // A native scale action also scales the wrapping width. Use
                                 // the common safe width so grip edits cannot cross a border.
-                                mt.Width = pts.Where(p => !p.Hidden && p.HasWrapBox)
-                                    .Min(p => p.WrapWidth * pts[0].TextScale / p.TextScale);
+                                mt.Width = FrameNameLayout.Normalize(f.Value).Contains("\n") ? 0 :
+                                    FrameNameLayout.WrapWidth(spec, f.Tag, pts[0].TextScale);
                                 mt.TextHeight = f.Height;
-                                mt.Contents = f.Value ?? "";
+                                mt.Contents = FrameNameLayout.Escape(FrameNameLayout.Normalize(f.Value));
                                 att.MTextAttributeDefinition = mt;
                             }
                         }
@@ -249,12 +254,16 @@ namespace XYDSignTool
                     embedded.WrapForId = null;
                     foreach (var sheet in embedded.Sheets)
                     {
+                        sheet.SourceSize = null;
                         sheet.Handles.Clear();
                         sheet.BaseX = sheet.BaseY = 0;
                         if (spec.LayoutVersion < 3) sheet.Points.RemoveAll(x => !embedded.Fields.Any(f => f.Tag == x.Tag &&
                             (f.IsSign || embedded.IsShared(f) && f.IsLongName && x.HasWrapBox)));
                         foreach (var p in sheet.Points)
+                        {
                             p.TextHandle = null;
+                            FrameTemplate.Detach(p);
+                        }
                     }
                     FrameNameLayout.Render(embedded, def, tr);
                     embedded.Store(def, tr);

@@ -57,7 +57,8 @@ namespace XYDSignTool
         static string LabelTag(FrameRow row, int slot, string kind) =>
             row.Spec.Fields.FirstOrDefault(f => f.TradeSlot == slot && f.Kind == kind)?.Tag;
         static bool NamedTrade(FrameRow row, FrameField f) =>
-            f.TradeSlot == 0 || row.Spec.Fields.Any(p => p.TradeSlot == f.TradeSlot &&
+            f.TradeSlot == 0 || LabelTag(row, f.TradeSlot, "专业中文") == null ||
+            row.Spec.Fields.Any(p => p.TradeSlot == f.TradeSlot &&
                 p.Kind.StartsWith("专业") && !string.IsNullOrWhiteSpace(row.Get(p.Tag)));
 
         Window Dialog(string title, DockPanel content, double width, double height)

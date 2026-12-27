@@ -66,6 +66,7 @@ namespace XYDSignTool
                     page = Math.Max(0, pages.SelectedIndex);
                 sheetIndex = Math.Max(0, Math.Min(sheetIndex, spec.Sheets.Count - 1));
                 fieldIndex = Math.Max(0, Math.Min(fieldIndex, spec.Fields.Count - 1));
+                spec.ResolvePositions(doc.Database);
                 pages.Items.Clear();
                 var samples = Page(pages, "1   选取样板");
                 var fields = Page(pages, "2   设置属性");
@@ -147,17 +148,66 @@ namespace XYDSignTool
                         Handles = selection.Value.GetObjectIds().Select(id => id.Handle.ToString()).ToList()
                     };
                     spec.Sheets.Add(sheet);
+                    var standard = FrameTemplate.StandardSize(format);
+                    if (standard != null)
+                        spec.Link(sheet, spec.Sheets.FirstOrDefault(candidate => candidate.SourceSize == null &&
+                            string.Equals(candidate.Size, standard, StringComparison.OrdinalIgnoreCase)));
+                    else
+                        foreach (var child in spec.Sheets.Where(candidate => candidate.SourceSize == null && candidate.Points.Count == 0 &&
+                            string.Equals(FrameTemplate.StandardSize(candidate.Size), format, StringComparison.OrdinalIgnoreCase)))
+                            spec.Link(child, sheet);
                     sheetIndex = spec.Sheets.Count - 1;
                 });
             }, true);
-            Label(panel, "推荐各规格使用相同相对基点。图幅名用于纸张匹配，例 A2、A2+0.5。手签块名用 {姓名} 表示匹配位置。");
+            Label(panel, "各规格请使用相同的相对基点。A2+0.5 等会自动选择 A2，也可手动指定。选择独立定位会保留已继承的位置。");
             foreach (var sheet in spec.Sheets)
             {
                 var entry = Bar(panel);
-                Input(entry, sheet.Size, 152, x => sheet.Size = x.Trim());
+                var sizeBox = Input(entry, sheet.Size, 132);
+                sizeBox.LostFocus += (o, e) =>
+                {
+                    var next = sizeBox.Text.Trim();
+                    if (next == "" || spec.Sheets.Any(x => x != sheet && string.Equals(x.Size, next, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        sizeBox.Text = sheet.Size;
+                        MessageBox.Show("图幅名称不能为空或重复。");
+                        return;
+                    }
+                    if (sheet.Size == next) return;
+                    foreach (var child in spec.Sheets.Where(x => spec.ParentOf(x) == sheet))
+                        child.SourceSize = next;
+                    sheet.Size = next;
+                    Dispatcher.BeginInvoke(new Action(() => Guard(() => Refresh())));
+                };
                 Label(entry, $"{sheet.Width:0.##} × {sheet.Height:0.##}    {sheet.Handles.Count} 个图元    定位 {sheet.Points.Count} 项", 320);
+                Label(entry, "继承来源");
+                const string none = "独立定位";
+                var standards = spec.Sheets.Where(x => x != sheet && string.IsNullOrEmpty(x.SourceSize)).ToList();
+                Combo(entry, new[] { none }.Concat(standards.Select(x => x.Size)).ToArray(), sheet.SourceSize ?? none, 136, v =>
+                {
+                    spec.Link(sheet, standards.FirstOrDefault(x => x.Size == v));
+                    Refresh();
+                }).IsEnabled = !spec.Sheets.Any(x => spec.ParentOf(x) == sheet);
                 ButtonFor(entry, "定位", () => { sheetIndex = spec.Sheets.IndexOf(sheet); Refresh(2); });
-                ButtonFor(entry, "移除样板", () => { spec.Sheets.Remove(sheet); Refresh(); });
+                ButtonFor(entry, "重选图元", () => InDrawing(ed =>
+                {
+                    var selected = ed.GetSelection(new PromptSelectionOptions
+                    {
+                        MessageForAdding = "\n重新选择 " + sheet.Size + " 原位的全部样板图元，含框线、标识和原文字："
+                    });
+                    if (selected.Status != PromptStatus.OK) return;
+                    FrameBuilder.ReplaceSelection(sheet, selected.Value.GetObjectIds().Select(id => id.Handle.ToString()));
+                    sheetIndex = spec.Sheets.IndexOf(sheet);
+                    var first = sheet.Points.FirstOrDefault(p => p.NeedsReview);
+                    if (first != null) fieldIndex = spec.Fields.FindIndex(f => f.Tag == first.Tag);
+                })).ToolTip = "重新选取原位置的完整样板，保留基点、外框、全部属性及手签定位。";
+                ButtonFor(entry, "移除样板", () =>
+                {
+                    foreach (var child in spec.Sheets.Where(x => spec.ParentOf(x) == sheet).ToList())
+                        spec.Link(child, null);
+                    spec.Sheets.Remove(sheet);
+                    Refresh();
+                });
             }
         }
 
@@ -171,12 +221,13 @@ namespace XYDSignTool
                 Margin = new Thickness(6)
             });
             song.Click += (s, e) => spec.UseSongFont = song.IsChecked == true;
-            Label(panel, "按用途识别属性。每个专业的会签与会签日期请填写相同用途。", double.NaN, true);
-            Label(panel, "自定义会签请将专业中文、专业英文、会签和会签日期关联到同一栏号，例如 7。固定专业填 0。");
+            Label(panel, "属性名用于读写，请保持唯一。文字可勾选允许换行，再到定位页框选文字区域。", double.NaN, true);
+            Label(panel, "同栏的会签和日期使用相同栏号。可编辑专业还需配齐专业中文、专业英文。默认固定专业可保留 0。");
             var quick = Bar(panel);
             void Create(string tag, string kind = "文字", string purpose = null, int row = 0)
             {
-                if (!spec.Fields.Any(f => string.Equals(f.Tag, tag, StringComparison.OrdinalIgnoreCase)))
+                if (!spec.Fields.Any(f => string.Equals(f.Tag, tag, StringComparison.OrdinalIgnoreCase) ||
+                    f.Kind == kind && f.Row == row && f.Purpose == (purpose ?? tag)))
                     spec.Fields.Add(new FrameField { Tag = tag, Kind = kind, Purpose = purpose ?? tag, Row = row });
             }
             ButtonFor(quick, "添加基本属性", () => { foreach (var s in FrameTemplate.BaseFields) Create(s); Refresh(); });
@@ -193,18 +244,19 @@ namespace XYDSignTool
             {
                 string tag = "属性";
                 int n = 1;
-                while (spec.Fields.Any(x => x.Tag == tag || x.Purpose == tag))
+                while (spec.Fields.Any(x => x.Tag == tag))
                     tag = "属性" + n++;
-                spec.Fields.Insert(0, new FrameField { Tag = tag, Purpose = tag });
+                spec.Fields.Insert(0, new FrameField { Tag = tag });
                 Refresh();
             }, true);
             var labels = Bar(panel);
             Label(labels, "属性名", 155);
             Label(labels, "类型", 102);
-            Label(labels, "用途", 149);
             Label(labels, "行/栏号", 62);
             Label(labels, "默认值", 129);
-            Label(labels, "字高", 65);
+            Label(labels, "字高", 63);
+            Label(labels, "宽度因子", 78);
+            Label(labels, "允许换行", 78);
             foreach (var f in spec.Fields)
             {
                 var line = Bar(panel);
@@ -226,29 +278,20 @@ namespace XYDSignTool
                         if (p != null)
                             p.Tag = next;
                     }
-                    // A user can rename an attribute without losing its directory column.
-                    if (f.Purpose == f.Tag && f.Kind == "文字" &&
-                        !FrameTemplate.BaseFields.Contains(f.Purpose) && f.Purpose != "目录备注")
-                        f.Purpose = next;
                     f.Tag = next;
                 };
-                Combo(line, new[] { "文字", "岗位", "会签", "会签日期", "修订", "专业中文", "专业英文" }, f.Kind, 106,
-                    v => { f.Kind = v; if (v != "修订") f.Row = 0;
-                        if (!v.StartsWith("专业") && !v.StartsWith("会签")) f.TradeSlot = 0;
-                        Refresh(1); });
-                var purpose = new ComboBox
+                var choices = new[] { "文字", "岗位", "会签", "会签日期", "专业中文", "专业英文" }
+                    .Concat(FrameTemplate.RevisionColumns.Select(c => "修订" + c)).ToArray();
+                Combo(line, choices, f.Kind == "修订" ? "修订" + f.Purpose : f.Kind, 106, v =>
                 {
-                    IsEditable = true,
-                    ItemsSource = FrameTemplate.BaseFields.Concat(FrameTemplate.RevisionColumns)
-                    .Concat(new[] { "目录备注" }).Concat(FrameTemplate.Trades).ToArray(),
-                    Text = f.Purpose,
-                    Width = 153,
-                    Margin = new Thickness(3)
-                };
-                Add(line, purpose);
-                tag.LostFocus += (o, e) => purpose.Text = f.Purpose;
-                purpose.LostKeyboardFocus += (o, e) => f.Purpose = purpose.Text.Trim();
-                purpose.SelectionChanged += (o, e) => { if (purpose.SelectedItem is string p) f.Purpose = p; };
+                    bool revision = v.StartsWith("修订");
+                    f.Kind = revision ? "修订" : v;
+                    f.Purpose = revision ? v.Substring(2) : null;
+                    if (f.Kind != "文字") DisableWrap(f);
+                    f.Row = revision ? Math.Max(1, f.Row) : 0;
+                    if (!v.StartsWith("专业") && !v.StartsWith("会签")) f.TradeSlot = 0;
+                    Refresh(1);
+                });
                 bool trade = f.Kind.StartsWith("会签") || f.Kind.StartsWith("专业");
                 Input(line, (trade ? f.TradeSlot : f.Row).ToString(), 64, v =>
                 {
@@ -257,7 +300,16 @@ namespace XYDSignTool
                     else f.Row = row;
                 }).IsEnabled = trade || f.Kind == "修订";
                 Input(line, f.Value, 133, v => f.Value = v);
-                Input(line, f.Height.ToString("0.###"), 67, v => { if (double.TryParse(v, out var height)) f.Height = height; });
+                NumberBox(line, f.Height, 67, v => { f.Height = v; f.HeightSpecifiedByUser = true; }, v => v > 0 && !double.IsInfinity(v));
+                NumberBox(line, f.WidthFactor, 82, v => { f.WidthFactor = v; f.WidthSpecifiedByUser = true; },
+                    FrameTemplate.ValidFactor);
+                var wrap = Add(line, new CheckBox { IsChecked = f.AllowWrap, IsEnabled = f.Kind == "文字",
+                    Width = 68, Margin = new Thickness(10, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+                wrap.Click += (o, e) =>
+                {
+                    if (wrap.IsChecked == true) f.AllowWrap = true;
+                    else DisableWrap(f);
+                };
                 ButtonFor(line, "定位", () => { fieldIndex = spec.Fields.IndexOf(f); Refresh(2); });
                 ButtonFor(line, "删除", () =>
                 {
@@ -267,6 +319,26 @@ namespace XYDSignTool
                     Refresh();
                 });
             }
+        }
+        static void NumberBox(Panel panel, double value, int width, Action<double> update, Func<double, bool> valid)
+        {
+            var box = Input(panel, value.ToString("0.########"), width);
+            box.LostFocus += (o, e) =>
+            {
+                if (!double.TryParse(box.Text, out var n) || !valid(n))
+                {
+                    box.Text = value.ToString("0.########");
+                    MessageBox.Show("请输入有效的正数，宽度因子范围为 0.01 到 100。");
+                }
+                else if (n != value) { value = n; update(n); }
+            };
+        }
+
+        void DisableWrap(FrameField field)
+        {
+            field.AllowWrap = false;
+            foreach (var p in spec.Sheets.Select(sh => sh.Find(field.Tag)).Where(p => p != null))
+                p.WrapWidth = p.WrapHeight = 0;
         }
         void SheetPicker(Panel parent, int step)
         {
@@ -283,10 +355,14 @@ namespace XYDSignTool
             var s = spec.Sheets[sheetIndex];
             SheetPicker(panel, 2);
             var f = spec.Fields[fieldIndex];
+            var parent = spec.ParentOf(s);
+            bool inherited = s.Find(f.Tag)?.Inherited == true;
+            Label(panel, parent == null ? "勾选已定位项目的“位置固定”，同系列加长图幅将跟随文字、换行区域和手签位置。" :
+                "继承自 " + parent.Size + "。需要单独调整时先解除本项继承。橙色项目需核对本样板要替换的原文字。", double.NaN, true);
             var bar = Bar(panel);
             Label(bar, "当前属性");
             Combo(bar, spec.Fields.Select(x => x.Tag).ToArray(), f.Tag, 168, v => { fieldIndex = spec.Fields.FindIndex(x => x.Tag == v); Refresh(2); });
-            ButtonFor(bar, "点选原文字", () => InDrawing(ed => PickText(ed, s, f)), true);
+            ButtonFor(bar, "点选原文字", () => InDrawing(ed => PickText(ed, s, f)), !inherited).IsEnabled = !inherited;
             ButtonFor(bar, "点选空白文字位置", () => InDrawing(ed =>
             {
                 var q = ed.GetPoint("\n指定文字中心：");
@@ -296,9 +372,10 @@ namespace XYDSignTool
                 p.X = q.Value.X - s.BaseX;
                 p.Y = q.Value.Y - s.BaseY;
                 p.TextHandle = null;
+                p.NeedsReview = false;
                 p.Hidden = false;
-            }));
-            ButtonFor(bar, "指定手签区域", () => InDrawing(ed => Signature(ed, s, f))).IsEnabled = f.IsSign;
+            })).IsEnabled = !inherited;
+            ButtonFor(bar, "指定手签区域", () => InDrawing(ed => Signature(ed, s, f))).IsEnabled = f.IsSign && !inherited;
             ButtonFor(bar, "下一属性", () => { fieldIndex = (fieldIndex + 1) % spec.Fields.Count; Refresh(); });
             var options = Bar(panel);
             ButtonFor(options, "依次点选余下文字", () => InDrawing(ed =>
@@ -313,8 +390,15 @@ namespace XYDSignTool
                         break;
                 }
             }));
-            ButtonFor(options, "清除本项定位", () => { s.Points.RemoveAll(p => p.Tag == f.Tag); Refresh(); });
-            ButtonFor(options, "此规格隐藏本项", () => { Position(s, f).Hidden = true; Refresh(); });
+            ButtonFor(options, "清除本项定位", () => { s.Points.RemoveAll(p => p.Tag == f.Tag); Refresh(); }).IsEnabled = !inherited;
+            ButtonFor(options, "此规格隐藏本项", () =>
+            {
+                var point = Position(s, f);
+                FrameTemplate.Detach(point);
+                point.Hidden = true;
+                point.NeedsReview = false;
+                Refresh();
+            });
             if (f.CanWrap)
             {
                 ButtonFor(options, "框选换行区域", () => InDrawing(ed =>
@@ -327,26 +411,56 @@ namespace XYDSignTool
                     p.WrapWidth = hi.X - lo.X;
                     p.WrapHeight = hi.Y - lo.Y;
                     p.Hidden = false;
-                    f.Rotation = 0;
-                    f.Justification = (int)AttachmentPoint.MiddleCenter;
-                }), true);
-                ButtonFor(options, "取消本项换行", () =>
-                {
-                    foreach (var p in spec.Sheets.Select(sh => sh.Find(f.Tag)).Where(p => p != null))
-                        p.WrapWidth = p.WrapHeight = 0;
-                    Refresh();
-                });
-                Label(panel, "长名称可按各图幅的净空水平居中换行。每种图幅都要框选，原有文字请先点选再框选。取消本项换行会清除所有图幅中该项的换行区域。");
+                    f.CenterInWrapBox();
+                }), !inherited).IsEnabled = !inherited;
+                Label(panel, inherited ? "换行区域继承自 " + parent.Size + "，请在该规格中框选填写格。单独调整时可解除继承。" :
+                    "点选原文字后，请用“框选换行区域”指定填写格内侧的两个对角。生成时自动水平居中，无需修改原文字。");
             }
-            Label(panel, "选择样板内的 TEXT 或 MTEXT 后会自动沿用原文字的样式与字高。会签只需指定手签区域。重新点选可修改定位。");
+            Label(panel, "点选框内新增或复制的 TEXT、MTEXT 会自动补入样板。首次点选沿用原样式，保留手动设置的字高和宽度因子。会签只需指定手签区域。");
             foreach (var field in spec.Fields)
             {
                 var p = s.Find(field.Tag);
                 var entry = Bar(panel);
                 Label(entry, field.Tag, 158, field == f);
-                Label(entry, p == null ? "待定位" : p.Hidden ? "本规格隐藏" : $"中心 {p.X:0.##}, {p.Y:0.##}    " + (p.TextHandle == null ? "" : "文字 #" + p.TextHandle), 265);
-                Label(entry, field.CanWrap && p?.HasWrapBox == true ? $"换行 {p.WrapWidth:0.##} × {p.WrapHeight:0.##}" :
-                    !field.IsSign ? "" : p == null || p.Width <= 0 ? "需指定手签区域" : $"手签 {p.Width:0.##} × {p.Height:0.##}", 167);
+                var state = Label(entry, p == null ? "待定位" : p.Hidden ? "本规格隐藏" :
+                    p.NeedsReview ? "需核对原文字" : (p.Inherited ? "已继承" : "独立定位") + $"    {p.X:0.##}, {p.Y:0.##}", 204);
+                if (p?.NeedsReview == true) state.Foreground = Brushes.DarkOrange;
+                else if (p?.Inherited == true) state.Foreground = Brushes.Teal;
+                if (field.CanWrap && p != null && !p.Hidden)
+                {
+                    bool fits = s.FitsWrapBox(p);
+                    var boxStatus = Label(entry, fits ? $"换行 {p.WrapWidth:0.##} × {p.WrapHeight:0.##}" :
+                        p.HasWrapBox ? "换行区域超出外框" : "待框选换行区域", 167);
+                    if (!fits) boxStatus.Foreground = Brushes.DarkOrange;
+                }
+                else
+                    Label(entry, !field.IsSign ? "" : p == null || p.Width <= 0 ? "需指定手签区域" : $"手签 {p.Width:0.##} × {p.Height:0.##}", 167);
+                if (parent == null)
+                {
+                    var box = Add(entry, new CheckBox { IsChecked = p?.Fixed == true, Content = "位置固定",
+                        IsEnabled = p != null && !p.Hidden, Margin = new Thickness(9, 0, 15, 0), VerticalAlignment = VerticalAlignment.Center });
+                    box.Click += (o, e) => Guard(() =>
+                    {
+                        p.Fixed = box.IsChecked == true;
+                        spec.ResolvePositions(doc.Database);
+                    });
+                }
+                else if (p?.Inherited == true)
+                {
+                    ButtonFor(entry, "解除继承", () => { FrameTemplate.Detach(p); Refresh(); });
+                }
+                else if (parent.Find(field.Tag)?.Fixed == true)
+                    ButtonFor(entry, "恢复继承", () =>
+                    {
+                        if (p != null && MessageBox.Show(this, "用标准规格的位置替换当前定位？", field.Tag, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                        s.Points.Remove(p);
+                        Refresh();
+                    });
+                if (p?.NeedsReview == true)
+                {
+                    ButtonFor(entry, "指定原文字", () => InDrawing(ed => PickText(ed, s, field, true)), true);
+                    ButtonFor(entry, "确认空白", () => { p.NeedsReview = false; p.TextHandle = null; Refresh(); });
+                }
                 ButtonFor(entry, "选中", () => { fieldIndex = spec.Fields.IndexOf(field); Refresh(); });
             }
         }
@@ -360,7 +474,7 @@ namespace XYDSignTool
             }
             return p;
         }
-        bool PickText(Editor ed, FrameSheet s, FrameField f)
+        bool PickText(Editor ed, FrameSheet s, FrameField f, bool handleOnly = false)
         {
             var options = new PromptEntityOptions("\n点选「" + f.Tag + "」对应的原文字：");
             options.SetRejectMessage("\n请选单行或多行文字。");
@@ -369,55 +483,86 @@ namespace XYDSignTool
             var picked = ed.GetEntity(options);
             if (picked.Status != PromptStatus.OK)
                 return false;
-            var handle = picked.ObjectId.Handle.ToString();
-            if (!s.Handles.Contains(handle))
-                throw new InvalidOperationException("文字不在当前规格的样板选择集中。");
-            if (s.Points.Any(x => x.TextHandle == handle && x.Tag != f.Tag))
-                throw new InvalidOperationException("该文字已绑定其他属性。");
             using (var tr = doc.Database.TransactionManager.StartTransaction())
             {
-                var entity = (Entity)tr.GetObject(picked.ObjectId, OpenMode.ForRead);
-                var ext = entity.GeometricExtents;
-                var mid = ext.MinPoint + (ext.MaxPoint - ext.MinPoint) * .5;
-                var p = Position(s, f);
-                p.X = mid.X - s.BaseX;
-                p.Y = mid.Y - s.BaseY;
-                p.TextHandle = handle;
-                p.Hidden = false;
-                if (!spec.Sheets.Any(other => other != s && other.Find(f.Tag)?.TextHandle != null))
-                {
-                    f.Layer = entity.Layer;
-                    if (entity is DBText a)
-                    {
-                        f.Height = a.Height;
-                        f.Rotation = a.Rotation;
-                        f.WidthFactor = a.WidthFactor;
-                        f.Style = a.TextStyleName;
-                        f.Justification = (int)a.Justify;
-                        if (a.Justify != AttachmentPoint.BaseLeft)
-                            mid = a.AlignmentPoint;
-                        else
-                            mid = a.Position;
-                        p.X = mid.X - s.BaseX;
-                        p.Y = mid.Y - s.BaseY;
-                    }
-                    else if (entity is MText m)
-                    {
-                        f.Height = m.TextHeight;
-                        f.Rotation = m.Rotation;
-                        f.Style = m.TextStyleName;
-                        f.Justification = (int)AttachmentPoint.MiddleCenter;
-                    }
-                }
-                else if (entity is DBText t && f.Justification == (int)t.Justify)
-                {
-                    mid = t.Justify == AttachmentPoint.BaseLeft ? t.Position : t.AlignmentPoint;
-                    p.X = mid.X - s.BaseX;
-                    p.Y = mid.Y - s.BaseY;
-                }
+                var text = (Entity)tr.GetObject(picked.ObjectId, OpenMode.ForRead);
+                BindText(spec, s, f, text, tr, handleOnly);
                 tr.Commit();
             }
             return true;
+        }
+
+        // The original selection is a snapshot. COPY creates a new handle, even for
+        // a copy in the same cell. Only enroll the particular text the user picked.
+        static void BindText(FrameTemplate spec, FrameSheet s, FrameField f, Entity text, Transaction tr, bool handleOnly)
+        {
+            var handle = text.Handle.ToString();
+            if (s.Points.Any(point => string.Equals(point.TextHandle, handle, StringComparison.OrdinalIgnoreCase) && point.Tag != f.Tag))
+                throw new InvalidOperationException("该文字已绑定其他属性。");
+
+            bool add = !s.Handles.Contains(handle, StringComparer.OrdinalIgnoreCase);
+            bool readStyle = !handleOnly && !spec.Sheets.Any(other => other != s && other.Find(f.Tag)?.TextHandle != null);
+            var anchor = FrameTemplate.Anchor(text);
+            if (!handleOnly && !readStyle && text is DBText t && f.Justification != (int)t.Justify)
+            {
+                var ext = text.GeometricExtents;
+                anchor = ext.MinPoint + (ext.MaxPoint - ext.MinPoint) * .5;
+            }
+            double x = anchor.X - s.BaseX, y = anchor.Y - s.BaseY;
+            if (add)
+            {
+                if (!s.ContainsLocalPoint(x, y))
+                    throw new InvalidOperationException("文字定位点在 " + s.Size + " 外框之外，请核对当前规格及样板外框。");
+                // Coincident coordinates on different layouts do not belong to the same sample.
+                if (SampleOwner(s, text.Database, tr) != text.OwnerId)
+                    throw new InvalidOperationException("请在 " + s.Size + " 样板所在的模型空间或布局中点选文字。");
+                s.Handles.Add(handle);
+            }
+
+            var p = Position(s, f);
+            p.TextHandle = handle;
+            p.NeedsReview = false;
+            if (handleOnly) return;
+            // Rebinding the source must not move a previously drawn wrap rectangle.
+            bool boxed = f.CanWrap && p.HasWrapBox;
+            if (!boxed)
+            {
+                p.X = x;
+                p.Y = y;
+            }
+            p.Hidden = false;
+            if (readStyle)
+            {
+                f.Layer = text.Layer;
+                if (text is DBText a)
+                {
+                    if (!f.HeightSpecifiedByUser) f.Height = a.Height;
+                    f.Rotation = a.Rotation;
+                    if (!f.WidthSpecifiedByUser) f.WidthFactor = a.WidthFactor;
+                    f.Style = a.TextStyleName;
+                    f.Justification = (int)a.Justify;
+                }
+                else if (text is MText m)
+                {
+                    if (!f.HeightSpecifiedByUser) f.Height = m.TextHeight;
+                    if (!f.WidthSpecifiedByUser) f.WidthFactor = FrameNameLayout.Factor(m);
+                    f.Rotation = m.Rotation;
+                    f.Style = m.TextStyleName;
+                    f.Justification = (int)AttachmentPoint.MiddleCenter;
+                }
+            }
+            if (boxed) f.CenterInWrapBox();
+        }
+
+        static ObjectId SampleOwner(FrameSheet sheet, Database db, Transaction tr)
+        {
+            foreach (string handle in sheet.Handles)
+            {
+                var id = FrameBuilder.Resolve(db, handle);
+                if (!id.IsNull && tr.GetObject(id, OpenMode.ForRead) is Entity sample)
+                    return sample.OwnerId;
+            }
+            throw new InvalidOperationException("无法找到原样板图元，请核对是否打开了原始样板图。");
         }
         static void Signature(Editor ed, FrameSheet sheet, FrameField f)
         {
@@ -490,6 +635,7 @@ namespace XYDSignTool
                     try
                     {
                         var id = FrameBuilder.Resolve(doc.Database, handle);
+                        if (id.IsNull) { missing++; continue; }
                         var item = tr.GetObject(id, OpenMode.ForRead);
                         if (item is Line line)
                         {
@@ -509,7 +655,7 @@ namespace XYDSignTool
             drawing.Freeze();
             Place(new System.Windows.Shapes.Path { Data = drawing, Stroke = Brushes.SlateGray, StrokeThickness = .7 }, 0, 0);
             if (missing > 0)
-                Label(panel, "有 " + missing + " 个图元无法读取，请核对原样板和图元句柄。");
+                Label(panel, $"{s.Size} 有 {missing} 个图元无法读取。点击“检查全部规格”核对，或在“选取样板”页重选图元。", double.NaN, true);
             foreach (var p in s.Points.Where(pt => !pt.Hidden))
             {
                 if (p.HasWrapBox && (spec.CompactProperties || spec.LayoutVersion >= 3))
@@ -539,7 +685,14 @@ namespace XYDSignTool
                     Place(new TextBlock { Text = p.Tag, Background = Brushes.White, Foreground = Blue, IsHitTestVisible = false }, X(p.X) + 6, Y(p.Y) - 9);
             }
             var button = Bar(panel);
-            ButtonFor(button, "检查全部规格", () => { spec.Validate(); Report("检查结果", "全部规格的属性、文字及手签区域定位通过检查。"); }, true);
+            ButtonFor(button, "检查全部规格", () =>
+            {
+                CheckTemplate();
+                var reviewed = ReviewSources();
+                if (reviewed == null) return;
+                if (reviewed != spec) { spec = reviewed; Refresh(3); }
+                Report("检查结果", "全部规格的底图、属性、文字及手签区域定位通过检查。");
+            }, true);
             Label(button, $"{s.Size}    {s.Width:0.##} × {s.Height:0.##}    已定位 {s.Points.Count} / {spec.Fields.Count}");
             Add(panel, canvas);
         }
@@ -558,6 +711,7 @@ namespace XYDSignTool
             spec = loaded;
             spec.CompactProperties = false;
             spec.LayoutVersion = 3;
+            spec.RestoreWrapSettings();
             spec.Source = doc.Name;
             name.Text = spec.Name;
             pattern.Text = spec.SignaturePattern;
@@ -567,14 +721,31 @@ namespace XYDSignTool
         }
         void Save()
         {
+            spec.ResolvePositions(doc.Database);
             var dialog = new SaveFileDialog { FileName = spec.Name + ".xml", Filter = "图框制作设置 (*.xml)|*.xml" };
             if (dialog.ShowDialog(this) == true)
                 using (var stream = File.Create(dialog.FileName))
                     FrameTemplate.Serializer.Serialize(stream, spec);
         }
+        void CheckTemplate()
+        {
+            spec.ResolvePositions(doc.Database);
+            spec.ValidateForExport((sheet, field) =>
+            {
+                sheetIndex = spec.Sheets.IndexOf(sheet);
+                fieldIndex = spec.Fields.IndexOf(field);
+                Refresh(2);
+            });
+        }
+
+        FrameTemplate ReviewSources() => FrameBuilder.ReviewSources(doc.Database, spec, message =>
+            Report("核对失效的样板图元", message, true, "忽略失效引用并继续"));
+
         void Export()
         {
-            spec.Validate();
+            CheckTemplate();
+            var reviewed = ReviewSources();
+            if (reviewed == null) return;
             var dialog = new SaveFileDialog { FileName = spec.Name + ".dwg", Filter = "自定义图库 (*.dwg)|*.dwg", OverwritePrompt = false };
             if (dialog.ShowDialog(this) != true)
                 return;
@@ -583,9 +754,10 @@ namespace XYDSignTool
             if (File.Exists(xml) || File.Exists(file))
                 throw new IOException("已有同名图库或制作设置，请另选新文件名。");
             using (doc.LockDocument())
-                FrameBuilder.Export(doc.Database, spec, file);
+                FrameBuilder.Export(doc.Database, reviewed, file);
             using (var stream = new FileStream(xml, FileMode.CreateNew))
-                FrameTemplate.Serializer.Serialize(stream, spec);
+                FrameTemplate.Serializer.Serialize(stream, reviewed);
+            if (reviewed != spec) { spec = reviewed; Refresh(); }
             if (register.IsChecked == true)
             {
                 var catalog = CustomBlockLibraryStore.Load();

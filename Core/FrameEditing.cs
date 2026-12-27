@@ -24,7 +24,7 @@ namespace XYDSignTool
         }
     }
 
-    internal sealed class FrameRow : INotifyPropertyChanged
+    internal sealed partial class FrameRow : INotifyPropertyChanged
     {
         internal FrameTemplate Spec;
         internal FrameTemplate NewLayout;
@@ -81,12 +81,12 @@ namespace XYDSignTool
         }
         public string Status => Error ?? (Dirty ? (Checked ? "待应用" : "草稿") : Problems().Any() ? "待核对 / 补签" : "");
         internal string ByPurpose(string p) => Get(Spec.Tag(p));
-        internal bool CanWrap(string tag) => Spec.LayoutVersion >= 3 && tag != null &&
-            Spec.Sheets.Any(s => s.Find(tag)?.HasWrapBox == true);
+        internal bool CanWrap(string tag) => tag != null && Multiline.Contains(tag);
         internal string Get(string tag) => tag != null && Values.TryGetValue(tag, out var s) ? s : "";
         internal void Set(string tag, string value)
         {
-            if (Spec.LayoutVersion >= 3) value = FrameNameLayout.Normalize(value);
+            value = FrameNameLayout.Normalize(value);
+            if (!CanWrap(tag) && value.Contains("\n")) value = value.Replace('\n', ' ');
             if (tag == null || !Values.ContainsKey(tag) || Get(tag) == (value ?? ""))
                 return;
             Values[tag] = value ?? "";
@@ -107,7 +107,7 @@ namespace XYDSignTool
             Notify();
             Edited?.Invoke();
         }
-        internal IEnumerable<string> Modified => Values.Keys.Where(k => Values[k] != Source.OriginalAttributes[k]);
+        internal IEnumerable<string> Modified => Values.Keys.Where(k => Values[k] != Source.OriginalAttributes[k] || WidthChanged(k));
         internal bool Dirty => Upgrading || TradeConfirmed.Count > 0 || Modified.Any() || Size != OriginalSize || Unit != OriginalUnit || Commands.Count > 0 || UpdateLayout;
         internal IEnumerable<FrameStamp> Problems() => FramePeople.ReviewItems(Spec, Get).Where(x =>
             !string.IsNullOrEmpty(x.Status) || FramePeople.Different(Spec, x.Tag, Get) || FramePeople.ChangedTrade(Spec, x, Get));
@@ -128,7 +128,12 @@ namespace XYDSignTool
             if (Unit != OriginalUnit)
                 yield return "设计单位 → " + Unit;
             foreach (string key in Modified)
-                yield return key + " · " + Source.OriginalAttributes[key] + " → " + Get(key);
+            {
+                if (Get(key) != Source.OriginalAttributes[key])
+                    yield return key + " · " + Source.OriginalAttributes[key] + " → " + Get(key);
+                if (WidthChanged(key))
+                    yield return key + $" · 宽度因子 {OriginalWidths[key]:0.########} → {Widths[key]:0.########}";
+            }
             foreach (var c in SignTasks())
                 yield return c.Key + " · " + c.Value + " " + Get(c.Key);
         }
@@ -148,6 +153,9 @@ namespace XYDSignTool
             Commands.Clear();
             Library.Clear();
             Error = null;
+            Widths = other.Widths;
+            OriginalWidths = other.OriginalWidths;
+            Multiline = other.Multiline;
             Values.Clear();
             foreach (var kv in other.Values)
                 Values[kv.Key] = kv.Value;
@@ -169,11 +177,9 @@ namespace XYDSignTool
                 return null;
             var r = AttributeMappingService.Capture(db, path, layout, br, tr);
             spec?.ReadShared(br, tr, r.OriginalAttributes);
+            var attrs = AttributeMappingService.ReadAttributes(br, tr);
             if (spec != null)
             {
-                foreach (var pair in AttributeMappingService.ReadAttributes(br, tr))
-                    if (pair.Value.IsMTextAttribute)
-                        r.OriginalAttributes[pair.Key] = FrameNameLayout.Read(pair.Value);
                 foreach (var identity in spec.Identities)
                     if (r.OriginalAttributes.TryGetValue(identity.Tag, out var printed))
                         r.OriginalAttributes[identity.Tag] = FramePeople.Restore(printed, identity.Value);
@@ -185,19 +191,30 @@ namespace XYDSignTool
                 r.OpenDatabase = null;
                 r.ObjectId = ObjectId.Null;
             }
-            if (spec == null)
-            {
+            bool externalBlock = spec == null;
+            if (externalBlock)
                 spec = new FrameTemplate { Name = name, Id = null, Dynamic = false };
-                var map = new Dictionary<string, string>{{"图纸名称",rule.DrawTitleTags},{"图纸编号",rule.DrawNumTags},
-                    {"图纸比例",rule.DrawScaleTags},{"当前版本",rule.VersionTags},{"出图日期",rule.DateTags},{"目录备注",rule.RemarksTags}};
-                foreach (var tag in r.OriginalAttributes.Keys)
-                {
-                    var purpose = map.FirstOrDefault(x => TitleBlockRecognitionSettings.SplitNames(x.Value)
-                        .Contains(tag, StringComparer.OrdinalIgnoreCase)).Key;
-                    spec.Fields.Add(new FrameField { Tag = tag, Purpose = purpose ?? tag });
-                }
+            // An explicit tag always wins. Unknown attributes remain independently editable,
+            // including extra attributes added to a plugin block later in CAD.
+            var map = !externalBlock ? null : new Dictionary<string, string> { { "图纸名称", rule.DrawTitleTags },
+                { "图纸编号", rule.DrawNumTags }, { "图纸比例", rule.DrawScaleTags }, { "当前版本", rule.VersionTags },
+                { "出图日期", rule.DateTags }, { "目录备注", rule.RemarksTags } };
+            foreach (var tag in r.OriginalAttributes.Keys)
+            {
+                if (spec.Fields.Any(f => string.Equals(f.Tag, tag, StringComparison.OrdinalIgnoreCase))) continue;
+                string purpose = map?.FirstOrDefault(x => TitleBlockRecognitionSettings.SplitNames(x.Value)
+                    .Contains(tag, StringComparer.OrdinalIgnoreCase)).Key;
+                spec.Fields.Add(new FrameField { Tag = tag, Purpose = purpose });
             }
             var row = new FrameRow { Source = r, Spec = spec, Sizes = FrameTemplate.Choices(br, "图幅"), Units = FrameTemplate.Choices(br, "设计单位") };
+            foreach (var a in attrs.Values)
+                row.CaptureFormat(a, externalBlock, tr);
+            if (spec.CompactProperties)
+            {
+                var master = (BlockTableRecord)tr.GetObject(br.IsDynamicBlock ? br.DynamicBlockTableRecord : br.BlockTableRecord, OpenMode.ForRead);
+                foreach (var a in spec.SharedAttributes(master, tr))
+                    row.CaptureFormat(a, false, tr);
+            }
             row.Size = row.OriginalSize = FrameTemplate.State(br, "图幅", spec.Sheets.FirstOrDefault()?.Size ?? TitleFrameLibrary.ReadPaper(br, name));
             row.Unit = row.OriginalUnit = FrameTemplate.State(br, "设计单位");
             foreach (var pair in r.OriginalAttributes)
@@ -206,7 +223,14 @@ namespace XYDSignTool
         }
         internal static List<FrameRow> Scan(Database db, string path, bool external, string scope, List<string> issues)
         {
+            return ScanWithSamples(db, path, external, scope, issues, Array.Empty<string>());
+        }
+        internal static List<FrameRow> ScanWithSamples(Database db, string path, bool external, string scope, List<string> issues,
+            IEnumerable<string> blockNames)
+        {
             var rules = TitleBlockRecognitionSettings.GetActiveRules();
+            foreach (string name in blockNames)
+                IncludeSample(rules, name);
             var result = new List<FrameRow>();
             using (new FrameDatabaseScope(db))
             using (var tr = db.TransactionManager.StartTransaction())
@@ -233,6 +257,11 @@ namespace XYDSignTool
                 tr.Commit();
             }
             return result;
+        }
+        static void IncludeSample(List<TitleBlockRecognitionRule> rules, string name)
+        {
+            if (!rules.Any(x => TitleBlockRecognitionSettings.MatchesBlockName(x, name)))
+                rules.Add(new TitleBlockRecognitionRule { Enabled = true, BlockNamePrefix = name, ExactBlockName = true });
         }
         internal static List<FrameRow> Pending(IEnumerable<FrameRow> rows) => rows.Where(x => x.Checked && x.Dirty).ToList();
         static int WrittenCount(List<FrameRow> items, List<FrameRow> saved)
@@ -369,10 +398,11 @@ namespace XYDSignTool
                     var source = row.Source;
                     var br = (BlockReference)tr.GetObject(AttributeMappingService.Resolve(db, source), OpenMode.ForRead);
                     var layout = (Layout)tr.GetObject(((BlockTableRecord)tr.GetObject(br.OwnerId, OpenMode.ForRead)).LayoutId, OpenMode.ForRead);
+                    if (row.Spec.Id == null) IncludeSample(rules, source.BlockName);
                     var current = Capture(db, source.FilePath, layout.LayoutName, br, tr, external, rules);
                     if (current == null || current.Layout != source.Layout || current.Source.BlockName != source.BlockName ||
                         current.Spec.Id != row.Spec.Id || current.Size != row.OriginalSize || current.Unit != row.OriginalUnit ||
-                        current.Values.Count != source.OriginalAttributes.Count ||
+                        current.Values.Count != source.OriginalAttributes.Count || !row.SameFormatting(current) ||
                         current.Values.Any(kv => !source.OriginalAttributes.TryGetValue(kv.Key, out var text) || text != kv.Value))
                         throw new InvalidOperationException("图框已改变，请重新提取。" + source.Handle);
                     var tasks = directoryOnly ? new Dictionary<string, string>() : row.SignTasks();
@@ -424,7 +454,7 @@ namespace XYDSignTool
                             throw new InvalidOperationException(key + " · " + reason);
                         if (!row.Upgrading && shared.Contains(key)) continue;
                         // Adding ink must not re-fit unchanged MText or move hand-adjusted labels.
-                        if (keep != null && keep.TryGetValue(key, out var old) && row.Get(key) == current.Get(key))
+                        if (keep != null && keep.TryGetValue(key, out var old) && row.Get(key) == current.Get(key) && !row.WidthChanged(key))
                         {
                             var attr = attrs[key];
                             if (!attr.IsWriteEnabled) attr.UpgradeOpen();
@@ -437,12 +467,21 @@ namespace XYDSignTool
                             continue;
                         }
                         var field = target.Fields.FirstOrDefault(f => f.Tag == key);
-                        FrameNameLayout.Write(attrs[key], row.Get(key), field, target, br, db);
+                        FrameNameLayout.Write(attrs[key], row.Get(key), field, target, br, db, row.WidthFor(key));
                     }
                     br.RecordGraphicsModified(true);
                     var saved = Capture(db, source.FilePath, layout.LayoutName, br, tr, external, rules);
-                    if (saved == null || saved.Size != row.Size || saved.Unit != row.Unit || row.Values.Any(x => saved.Get(x.Key) != x.Value))
-                        throw new InvalidOperationException("属性或动态状态写入后校验失败。" + source.Handle);
+                    if (saved == null || saved.Size != row.Size || saved.Unit != row.Unit)
+                        throw new InvalidOperationException("动态状态写入后校验失败。" + source.Handle);
+                    foreach (var entry in row.Values)
+                    {
+                        var k = entry.Key;
+                        if (saved.Get(k) != entry.Value)
+                            throw new InvalidOperationException("属性写入后校验失败。" + source.Handle + " / " + k);
+                        if (row.WidthChanged(k) && Math.Abs(row.WidthFor(k) - saved.WidthFor(k)) >
+                            (saved.CanWrap(k) ? .00005001 : 1e-6))
+                            throw new InvalidOperationException($"宽度因子写入后校验失败。{source.Handle} / {k}，预期 {row.WidthFor(k)}，读回 {saved.WidthFor(k)}。");
+                    }
                     if (original != null)
                     {
                         if (br.OwnerId != original.OwnerId || br.LayerId != original.LayerId || br.Visible != original.Visible ||

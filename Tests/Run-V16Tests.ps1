@@ -44,7 +44,7 @@ try {
     ), [Text.Encoding]::ASCII)
     $env:XYD_V16_TEST_ROOT = $repo
     $env:XYD_V16_TEST_OUTPUT = $output
-    $process = Start-Process -FilePath (Join-Path $AutoCadRoot 'accoreconsole.exe') -WorkingDirectory $stage -ArgumentList @(
+    $process = Start-Process -FilePath (Join-Path $AutoCadRoot 'accoreconsole.exe') -WorkingDirectory $output -ArgumentList @(
         '/i', ('"' + $drawing + '"'), '/s', ('"' + $script + '"'), '/l', 'en-US'
     ) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'console.log') -RedirectStandardError (Join-Path $output 'console.err')
     try {

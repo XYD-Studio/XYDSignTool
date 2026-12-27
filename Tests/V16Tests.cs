@@ -44,6 +44,12 @@ namespace XYDSignTool.Tests
             Run("renamed signs, bilingual rows, count, writeback and explosion protection", () => VerifyV16Signs(signs, output));
             Run("27 native frame states, six shared cover sizes, visible text grips and save/reopen", () => VerifyV16Frames(library, output));
             Run("V2 independent and dynamic attribute frames", () => VerifyV20Frames(output));
+            Run("stale sample handles and safe recovery", () => VerifyMissingHandle(output));
+            Run("client MTEXT box, legacy alignment, source rebind and DWG center", () => VerifyClientWrapBox(output));
+            Run("wizard accepts copied TEXT and new MTEXT only in the sample bounds and space", () => VerifyCopiedFrameText(output));
+            Run("frame formatting and external sample round trip", () => VerifyFrameWorkflow(output));
+            Run("external dynamic frames, layout, rich text, backup and version", () => VerifyExternalFrames(output));
+            Run("duplicate attribute rejection and field protection", () => VerifyDuplicateAndProtectedTags(output));
             Run("22 injected media, 1 mm margins and representative PDFs", () => VerifyV16PlotMedia(root, library, output));
             Run("prefix/suffix opt-in, filename collision and explicit directory writeback", () => VerifyV16Affixes(output));
             Run("CAD sign and directory table break settings survive reopening", () => VerifyTableBreaks(output));

@@ -164,6 +164,52 @@ namespace XYDSignTool.Tests
                     "reloading an existing source preserves manual exclusions");
             }
             finally { editor.Close(); }
+            VerifyLegacyUpgrade(output);
+        }
+
+        static void VerifyLegacyUpgrade(string output)
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            string drawing = Path.Combine(output, "upgrade-test.dwg");
+            File.Copy(Path.Combine(output, "selection.dwg"), drawing);
+            string library = Path.Combine(output, "upgrade-library.dwg");
+            var rows = ScanFrames(drawing);
+            FrameTemplate Spec(object row) => (FrameTemplate)row.GetType().GetField("Spec",flags).GetValue(row);
+            string oldId = Spec(rows[0]).Id;
+            string project = (string)FrameCall(rows[0],"Get","工程");
+            string number = (string)FrameCall(rows[0],"Get","图号");
+            using (var db = new Database(false,true))
+            {
+                db.ReadDwgFile(Path.Combine(output, "native.dwg"), FileShare.Read, true, "");
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    var b = (BlockTableRecord)tr.GetObject(bt["QA_FRAME"], OpenMode.ForWrite);
+                    var template = (FrameTemplate)typeof(FrameTemplate).GetMethod("Read", BindingFlags.NonPublic | BindingFlags.Static,
+                        null, new[] { typeof(BlockTableRecord), typeof(Transaction) }, null).Invoke(null,new object[] { b, tr });
+                    template.UpgradeIds.Add(oldId);
+                    FrameCall(template,"Store",b,tr);
+                    tr.Commit();
+                }
+                db.SaveAs(library,DwgVersion.Current);
+            }
+            void Select(object item) => item.GetType().GetProperty("Checked").SetValue(item,true);
+            Select(rows[0]);
+            FrameCall(rows[0],"SetWidth","工程",.67);
+            WriteFrames(rows);
+            rows = ScanFrames(drawing);
+            var changed = rows.Cast<object>().Single(r => (string)FrameCall(r,"Get","图号") == number);
+            Check(rows.Cast<object>().All(r => Math.Abs((double)FrameCall(r,"WidthFor","工程") -
+                (r == changed ? .67 : 1)) < 1e-6), "legacy shared width isolated");
+            Select(changed);
+            changed.GetType().GetField("UpgradeFile",flags).SetValue(changed,library);
+            WriteFrames(rows);
+            rows = ScanFrames(drawing);
+            var upgraded = rows.Cast<object>().Single(r => !Spec(r).CompactProperties);
+            Check((string)FrameCall(upgraded,"Get","工程") == project && (string)FrameCall(upgraded,"Get","图号") == number &&
+                Math.Abs((double)FrameCall(upgraded,"WidthFor","工程") - .67) < 1e-6 &&
+                (bool)FrameCall(upgraded,"CanWrap","工程") && rows.Cast<object>().Count(r => Spec(r).Id == oldId) == 1,
+                "upgrade retains text and adjusted width, unselected block still uses old template");
         }
 
         // Multiple INSERTs may share one signed definition. Exercise the real external

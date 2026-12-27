@@ -132,16 +132,17 @@ namespace XYDSignTool
             var changes = new Dictionary<string, PreparedSignature>();
             UpdateStamps(spec, row, tasks, changes);
             // References can share a definition only when the nested text and all stamps agree.
-            string Key(FrameTemplate t, IDictionary<string, string> values)
+            string Key(FrameTemplate t, IDictionary<string, string> values, IDictionary<string, double> widths)
             {
-                var parts = t.Fields.Where(t.IsShared).Select(f => values[f.Tag])
+                var parts = t.Fields.Where(t.IsShared).SelectMany(f => new[] { values[f.Tag],
+                    widths.TryGetValue(f.Tag, out var width) ? width.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "" })
                     .Concat(t.Identities.SelectMany(x => new[] { x.Tag, x.Value }))
                     .Concat(t.TradeLabels.SelectMany(x => new[] { x.Tag, x.Value }))
                     .Concat(t.Stamps.OrderBy(x => x.Tag).ThenBy(x => x.Index).SelectMany(x => new[] { x.Tag, x.Person, x.Definition, x.Status, x.Specialty, x.Index.ToString() }));
                 return t.Id + "|" + string.Concat(parts.Select(s => (s?.Length ?? 0) + ":" + s));
             }
-            var key = Key(spec, row.Values);
-            if (!row.Upgrading && !row.UpdateLayout && key == Key(row.Spec, row.Source.OriginalAttributes))
+            var key = Key(spec, row.Values, row.Widths);
+            if (!row.Upgrading && !row.UpdateLayout && key == Key(row.Spec, row.Source.OriginalAttributes, row.OriginalWidths))
                 return source;
             if (row.UpdateLayout)
                 FrameLayoutUpdate.Apply(spec, row.NewLayout);
@@ -179,12 +180,13 @@ namespace XYDSignTool
                     foreach (var attr in spec.SharedAttributes(master, tx))
                     {
                         string desired = row.Get(attr.Tag);
-                        if (font.IsNull && (attr.TextString ?? "") == desired)
+                        if (font.IsNull && (attr.TextString ?? "") == desired && !row.WidthChanged(attr.Tag))
                             continue;
                         if (!attr.IsWriteEnabled)
                             attr.UpgradeOpen();
                         if (!font.IsNull)
                             attr.TextStyleId = font;
+                        if (row.WidthChanged(attr.Tag)) attr.WidthFactor = row.WidthFor(attr.Tag);
                         attr.TextString = spec.Fields.Any(x => x.Tag == attr.Tag && x.Kind == "岗位") ? FramePeople.Display(desired) : desired;
                         if (!string.IsNullOrEmpty(desired))
                             attr.AdjustAlignment(mem);

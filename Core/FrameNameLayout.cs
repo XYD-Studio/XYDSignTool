@@ -1,6 +1,6 @@
 using System;
 using System.Globalization;
-using System.IO;
+using System.Text.RegularExpressions;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -23,48 +23,62 @@ namespace XYDSignTool
                 return Normalize(m.Text).Replace(marker, "\n");
             }
         }
+        // An MTEXT column width is a paper distance. \W changes only glyphs in this reference.
+        static readonly Regex WidthCode = new Regex(@"(?<!\\)\\W([0-9]+(?:\.[0-9]+)?)x?;", RegexOptions.CultureInvariant);
+        internal static double Factor(MText text, double fallback = 1)
+        {
+            // AcDb may prepend an outer width run mirroring AttributeReference.WidthFactor.
+            var matches = WidthCode.Matches(text.Contents);
+            if (matches.Count == 0) return fallback;
+            var match = matches[matches.Count - 1];
+            if (!double.TryParse(match.Groups[1].Value, NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out var n) || n <= 0) return fallback;
+            // AutoCAD serializes the inline width with only four fractional digits.
+            // Keep the full attribute factor if the run merely rounds that value.
+            return Math.Abs(n - fallback) <= .00005001 ? fallback : n;
+        }
+
+        internal static bool HasLocalFormatting(MText text)
+        {
+            var raw = text.Contents;
+            var widths = WidthCode.Matches(raw);
+            if (widths.Count > 1 || widths.Count == 1 && raw.Substring(0, widths[0].Index).Trim('{').Length != 0)
+                return true;
+            return Regex.IsMatch(WidthCode.Replace(raw, "").Replace(@"\\", ""), @"\\(?!P|[{}]|U\+[0-9A-Fa-f]{4})");
+        }
+
+        internal static string Contents(string value, double factor) =>
+            @"{\W" + factor.ToString("0.########", CultureInfo.InvariantCulture) + ";" + Escape(Normalize(value)) + "}";
+
+        internal static double WrapWidth(FrameTemplate spec, string tag, double scale) =>
+            spec.Sheets.Select(t => t.Find(tag)).Where(t => t != null && !t.Hidden && t.HasWrapBox)
+                .Select(t => t.WrapWidth / t.TextScale * scale).DefaultIfEmpty(0).Min();
+
         internal static void Write(AttributeReference a, string value, FrameField field, FrameTemplate spec,
-            BlockReference br, Database db)
+            BlockReference br, Database db, double widthFactor)
         {
             if (!a.IsWriteEnabled) a.UpgradeOpen();
             if (field?.Kind == "岗位") value = FramePeople.Display(value);
             var sheet = spec?.Sheets.Count > 0 ? spec.Sheet(br) : null;
             var p = sheet?.Find(a.Tag);
             double factor = Math.Abs(br.ScaleFactors.X);
+            if (field?.Kind == "文字" && Math.Abs(a.WidthFactor - widthFactor) > 1e-8)
+                a.WidthFactor = widthFactor;
             if (a.IsMTextAttribute)
             {
                 using (var mt = a.MTextAttribute)
                 {
                     mt.Contents = Escape(Normalize(value));
-                    if (p?.HasWrapBox == true && field != null)
+                    if (field != null && p != null)
                     {
-                        var boxes = spec.Sheets.Select(t => t.Find(a.Tag)).Where(t => t != null && !t.Hidden && t.HasWrapBox);
                         double target = factor * p.TextScale;
-                        double width = boxes.Min(t => t.WrapWidth / t.TextScale) * target;
-                        double limit = boxes.Min(t => t.WrapHeight / t.TextScale) * target;
-                        double max = field.Height * target;
-                        bool manual = value.Contains("\n");
-                        // MText retrieved from an attribute can retain the previous paragraph
-                        // bounds. Measure unrotated text before AutoCAD expands the attribute.
-                        using (var measure = new MText { TextStyleId = a.TextStyleId, Width = manual ? 0 : width,
-                            TextHeight = max, Contents = Escape(Normalize(value)) })
+                        double width = WrapWidth(spec, a.Tag, target);
+                        if (width > 0)
                         {
-                            bool Fits() => measure.ActualWidth <= width * .99 && measure.ActualHeight <= limit;
-                            if (value.Length > 0 && !Fits())
-                            {
-                                double low = 0, high = max;
-                                for (int i = 0; i < 16; ++i)
-                                {
-                                    measure.TextHeight = (low + high) / 2;
-                                    if (Fits()) low = measure.TextHeight; else high = measure.TextHeight;
-                                }
-                                if (low <= 0) throw new InvalidDataException(a.Tag + " 文字净空不足。");
-                                measure.TextHeight = low;
-                            }
-                            a.Height = measure.TextHeight;
-                            mt.TextHeight = measure.TextHeight;
+                            // Explicit breaks must survive even if the user accepts overflow.
+                            mt.Width = value.Contains("\n") ? 0 : width;
+                            mt.TextHeight = field.Height * target;
                         }
-                        mt.Width = width;
                     }
                     a.MTextAttribute = mt;
                 }
@@ -136,7 +150,7 @@ namespace XYDSignTool
                     continue;
                 var ext = attr.GeometricExtents;
                 var dim = ext.MaxPoint - ext.MinPoint;
-                if (points.All(p => p == null || p.Hidden || dim.X <= p.WrapWidth && dim.Y <= p.WrapHeight))
+                if (!attr.TextString.Contains("\n") && points.All(p => p == null || p.Hidden || dim.X <= p.WrapWidth && dim.Y <= p.WrapHeight))
                     continue;
 
                 attr.Visible = false;
@@ -154,59 +168,15 @@ namespace XYDSignTool
                         LayerId = attr.LayerId,
                         Attachment = AttachmentPoint.MiddleCenter,
                         Location = new Point3d(p.X, p.Y, 0),
-                        Width = p.WrapWidth,
-                        Contents = @"{\W" + attr.WidthFactor.ToString("0.######", CultureInfo.InvariantCulture)
-                            + ";" + Escape(attr.TextString) + "}"
+                        Width = attr.TextString.Contains("\n") ? 0 : p.WrapWidth,
+                        Contents = Contents(attr.TextString, attr.WidthFactor)
                     };
                     FrameBuilder.Add(slot, tr, text);
-                    Fit(text, p, dim.X);
                 }
             }
         }
 
-        static string Escape(string value) => value.Replace(@"\", @"\\").Replace("{", @"\{").Replace("}", @"\}")
+        internal static string Escape(string value) => value.Replace(@"\", @"\\").Replace("{", @"\{").Replace("}", @"\}")
             .Replace("%", @"\U+0025").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", @"\P");
-
-        static void Fit(MText text, FramePosition box, double originalWidth)
-        {
-            double height = text.TextHeight;
-            bool Fits() => text.ActualHeight <= box.WrapHeight && text.ActualWidth <= box.WrapWidth;
-            bool multiline = originalWidth > box.WrapWidth;
-            if (!Fits())
-            {
-                // Measure through the drawing's font engine. A narrow cell can need
-                // a smaller font even for two lines. Keep the largest size that fits.
-                double lo = 0, hi = height;
-                for (int n = 0; n < 12; n++)
-                {
-                    text.TextHeight = (lo + hi) / 2;
-                    if (multiline)
-                        text.Width = Math.Min(box.WrapWidth, originalWidth * .90 * text.TextHeight / height);
-                    if (Fits())
-                        lo = text.TextHeight;
-                    else
-                        hi = text.TextHeight;
-                }
-                if (lo <= 0)
-                    throw new InvalidDataException(box.Tag + " 换行区域过小。");
-                text.TextHeight = lo;
-                if (multiline)
-                    text.Width = Math.Min(box.WrapWidth, originalWidth * .90 * lo / height);
-            }
-            if (!multiline)
-                return;
-            // Balance the lines without inserting hard line breaks into the stored name.
-            double maxHeight = Math.Min(box.WrapHeight, text.ActualHeight + text.TextHeight * .25);
-            double min = 0, max = text.Width;
-            for (int n = 0; n < 8; n++)
-            {
-                text.Width = (min + max) / 2;
-                if (text.ActualHeight <= maxHeight && text.ActualWidth <= text.Width)
-                    max = text.Width;
-                else
-                    min = text.Width;
-            }
-            text.Width = max;
-        }
     }
 }

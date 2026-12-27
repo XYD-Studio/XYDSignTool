@@ -141,7 +141,7 @@ namespace XYDSignTool
             });
             return panel;
         }
-        protected bool Report(string title, string body, bool ask = false)
+        protected bool Report(string title, string body, bool ask = false, string confirm = "确认应用")
         {
             var panel = new DockPanel { Margin = new Thickness(14) };
             var w = new Window
@@ -158,7 +158,7 @@ namespace XYDSignTool
             var buttons = Docked(panel, new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right }, Dock.Bottom);
             ButtonFor(buttons, ask ? "返回编辑" : "关闭", w.Close);
             if (ask)
-                ButtonFor(buttons, "确认应用", () => w.DialogResult = true, true);
+                ButtonFor(buttons, confirm, () => w.DialogResult = true, true);
             Add(panel, new TextBox
             {
                 Text = body,
