@@ -38,6 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="Rail\*.cs" />
     <Compile Include="BatchTools\*.cs" />
     <Compile Include="Core\*.cs" />
     <Compile Include="StatTools\*.cs" />

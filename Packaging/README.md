@@ -8,7 +8,7 @@ The package uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
 payloads. Missing required resources fail packaging explicitly. Older ignored
 `Installer/Contents` and `bin` resources cannot overwrite these inputs.
 Signature libraries and user mapping profiles are never included in the package.
-The managed assembly version is `2.1.2.0`. The installer version is `2.1.2`.
+The managed assembly version is `2.2.0.0`. The installer version is `2.2.0`.
 
 ## Build
 
@@ -25,12 +25,14 @@ The script builds these payloads:
 - `AutoCAD2021-2024` using an installed AutoCAD 2021-2024 reference directory
 - `AutoCAD2025-2026` using ObjectARX 2025 or 2026 .NET 8 references
 
-The script builds `Native/XYDImageEmbed.vcxproj` once for x64 and places `XYDImageEmbed.dll` beside `XYDSignTool.dll` in each payload. Direct `NETLOAD` testing also needs both files in the same directory. The retired batch image LSP is excluded from all payloads.
+The script builds `Native/XYDImageEmbed.vcxproj` and `Native/Rail/XYDRail.vcxproj` for x64 and places both native DLLs beside `XYDSignTool.dll` in each payload. Keep all three files together for direct `NETLOAD` testing. The retired batch image LSP is excluded from all payloads.
+
+Rail layouts are compiled into `XYDRail.dll` from the tracked resource `Native/Rail/RailData.bin`. Normal builds need neither CorelDRAW nor Python. For source changes, see the [rail sign handoff](../Docs/铁路标识AI交接.md).
 
 The final installer is written to:
 
 ```text
-Installer\Output\XYD_Toolkit_V2.1.2_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.2.0_AutoCAD2018-2026_Setup.exe
 ```
 
 ## SDK Inputs

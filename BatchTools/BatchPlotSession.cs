@@ -140,7 +140,7 @@ namespace XYDSignTool
             try { return HostApplicationServices.Current.FindFile(name, source, FindFileHint.Default); }
             catch { throw new FileNotFoundException("无法解析相对引用：" + name); }
         }
-        private static bool ResolveReferences(Database copy, Database source, string folder)
+        internal static bool ResolveReferences(Database copy, Database source, string folder)
         {
             bool changed = false;
             using (var tr = copy.TransactionManager.StartTransaction())

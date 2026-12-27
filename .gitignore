@@ -14,7 +14,8 @@ x64/
 x86/
 
 
-Installer/
+/Installer/*
+!/Installer/XYD_Toolkit.ico
 
 # .NET / NuGet
 packages/

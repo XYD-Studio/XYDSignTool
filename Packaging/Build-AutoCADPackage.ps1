@@ -1,8 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
-    [string]$PluginVersion = "2.1.2",
-    [string]$InstallerVersionLabel = "V2.1.2",
+    [string]$PluginVersion = "2.2.0",
+    [string]$InstallerVersionLabel = "V2.2.0",
     [string]$CacheRoot = (Join-Path $env:LOCALAPPDATA "XYDSignTool\ObjectARX"),
     [string]$ObjectArx2018Root,
     [string]$ObjectArx2020Root,
@@ -441,6 +441,7 @@ function Copy-PluginPayload {
     }
     Copy-Item -LiteralPath $dll -Destination $DestinationDir -Force
     Copy-Item -LiteralPath $NativeImageDll -Destination $DestinationDir -Force
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $NativeImageDll) 'XYDRail.dll') -Destination $DestinationDir -Force
 
     $pdb = Join-Path $BuildOutputDir "XYDSignTool.pdb"
     if (Test-Path -LiteralPath $pdb) {
@@ -570,6 +571,9 @@ function Build-NativeImageLibrary {
         "/v:minimal",
         "/nologo"
     )
+    Invoke-Process -FilePath $MSBuildPath -Arguments $args
+    $args[0] = Join-Path $RepoRoot "Native\Rail\XYDRail.vcxproj"
+    $args[5] = "/p:IntDir=$objDir\Rail\"
     Invoke-Process -FilePath $MSBuildPath -Arguments $args
     $dll = Join-Path $outDir "XYDImageEmbed.dll"
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {

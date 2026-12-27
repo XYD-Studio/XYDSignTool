@@ -33,6 +33,7 @@ namespace XYDSignTool
             {
                 _initializedInstance = this;
                 RegisterIdle();
+                Rail.Monitor.Start();
             }
             catch (System.Exception ex)
             {
@@ -42,6 +43,7 @@ namespace XYDSignTool
         }
         public void Terminate()
         {
+            Rail.Monitor.Stop();
             if (_idleRegistered) Application.Idle -= Application_Idle_Watchdog;
             _idleRegistered = false;
             if (ReferenceEquals(_initializedInstance, this)) _initializedInstance = null;
@@ -212,6 +214,31 @@ namespace XYDSignTool
             dropFrame.Items.Add(CreateButton("A4 图框", "XYD_INS:XYD-TITLEBLOCK_A4", "frame"));
             AddCompactColumn(panelLib, dropSign, dropFrame,
                 CreateButton("自定义图库", "XYD_CUSTOMBLOCKS ", "block", "添加自定义图块"));
+
+            RibbonPanelSource rail = CreatePanel(tab, "铁路标识");
+            AddCompactColumn(rail,
+                CreateButton("插入标识", "XYD_RAIL_INSERT ", "block"),
+                CreateButton("编辑标识", "XYD_RAIL_EDIT ", "edit"),
+                CreateButton("全图字体", "XYD_RAIL_FONT ", "replacetext"));
+            AddCompactColumn(rail,
+                CreateButton("选中加底", "XYD_RAIL_BG ", "setcolor"),
+                CreateButton("选中去底", "XYD_RAIL_NOBG ", "plfill"),
+                CreateButton("刷新标识", "XYD_RAIL_REFRESH ", "scale"));
+            AddCompactColumn(rail,
+                CreateButton("全图加底", "XYD_RAIL_BGALL ", "setcolor"),
+                CreateButton("全图去底", "XYD_RAIL_NOBGALL ", "plfill"),
+                CreateButton("插入全套", "XYD_RAIL_LIBRARY ", "block"));
+            AddCompactColumn(rail,
+                CreateButton("选中加遮罩", "XYD_RAIL_WIPE ", "plfill"),
+                CreateButton("选中去遮罩", "XYD_RAIL_NOWIPE ", "edit"));
+            AddCompactColumn(rail,
+                CreateButton("全图加遮罩", "XYD_RAIL_WIPEALL ", "plfill"),
+                CreateButton("全图去遮罩", "XYD_RAIL_NOWIPEALL ", "edit"),
+                CreateButton("最终态天正", "XYD_RAIL_FINALT3 ", "batchprint", "只交付当前状态的转曲普通块，再调用天正整图导出"));
+            AddCompactColumn(rail,
+                CreateButton("选中转曲", "XYD_RAIL_CURVE ", "cdrsimplify"),
+                CreateButton("转曲另存", "XYD_RAIL_OUT ", "dir"),
+                CreateButton("转曲天正", "XYD_RAIL_T3 ", "batchprint"));
 
             RibbonPanelSource panelSign = CreatePanel(tab, "标识系统算量");
             AddCompactColumn(panelSign,

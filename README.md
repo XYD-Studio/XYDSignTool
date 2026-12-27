@@ -1,8 +1,10 @@
 # XYDSignTool
 
-XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
+XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于铁路标识编辑、标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
 
-当前版本 **V2.1.2 / 2.1.2.0**。[V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+**V2.2.0 铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
+
+当前版本 **V2.2.0 / 2.2.0.0**。[V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -11,6 +13,8 @@ XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于标�
 GitHub 仓库地址：<https://github.com/XYD-Studio/XYDSignTool>
 
 ## 功能概览
+
+- 铁路标识支持 26 种动态图块、74 个状态，可独立调整配色与底层遮罩、改字重排、转曲，并可通过天正导出动态或最终普通块。此模块独立于标识系统算量。
 
 - 图库中心：插入标识块、标准图框和自定义 DWG 图库中的命名图块，可按图库设置需要显示的图块。
 - 自定义图框识别：适配用户公司已有属性块图框，可配置块名前缀和图名、图号、比例、图幅字段映射。
@@ -137,9 +141,9 @@ ZF-XQ-01~03
 - AutoCAD 2018-2024：.NET Framework。
 - AutoCAD 2025-2026：.NET 8 Windows。
 - 目标平台：x64。
-- 原生嵌图组件：Visual Studio 2022 的 C++ 桌面开发工作负载（MSVC v143 和 Windows SDK）。
+- 原生嵌图与铁路标识组件使用 Visual Studio 2022 的 C++ 桌面开发工作负载（MSVC v143 和 Windows SDK）。
 
-生成四段托管 DLL、原生嵌图组件和统一安装包：
+以下命令生成四段托管 DLL、两个原生组件和统一安装包。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
@@ -148,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V2.1.2_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.2.0_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发
