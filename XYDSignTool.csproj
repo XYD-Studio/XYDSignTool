@@ -105,6 +105,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Rail\*.cs" />
+    <EmbeddedResource Include="Rail\CoachStates.bin" LogicalName="XYDSignTool.Rail.CoachStates" />
     <Compile Include="BatchTools\BatchCommands.cs" />
     <Compile Include="BatchTools\BatchOleImageEmbedCommands.cs" />
     <Compile Include="BatchTools\NativeBatchImageEmbed.cs" />

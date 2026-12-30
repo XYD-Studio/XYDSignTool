@@ -5,10 +5,17 @@ from dyn import *
 import re
 root=Path('../../Native/Rail')
 art=json.load(open('paths.json'))
-from library import library
+from library import library,unlit,legacy_guide,plate_modes
 import struct
 names=[d.states for d in library]
 catalog=json.loads(Path('catalog.json').read_text('utf8'))
+increment=json.loads(Path('increment.json').read_text('utf8'))
+guides=json.loads(Path('guides.json').read_text('utf8'))
+assert not (catalog.keys() & guides['panels'].keys())
+catalog.update(guides['panels'])
+increment['3183']['words']=guides['gap']
+increment['4552']['parts']=[p for p in increment['4552']['parts'] if p[0] in guides['business_layers']]
+def safety(c):return (c>>16)>=185 and (c>>8&255)<85 and (c&255)<80
 resources={}
 def mask(w,h,x=0):
  pts=[(x-w/2,-h/2),(x+w/2,-h/2),(x+w/2,h/2),(x-w/2,h/2)]
@@ -28,7 +35,7 @@ def stretch(p,panels,idx,point='End',ang=0):
  bl.stretch(p,[(e,[5-i if e.dxftype()=='SOLID' and i>=2 else i for i in idx]) for pn in panels for e in pn],angle=ang,point=point)
 def pair(pn,w,h,prefix='外框',minw=100):
  a=bl.param(prefix+'横向图长',(-w/2,0),(w/2,0),center=True,mn=minw)
- b=bl.param(prefix+'纵向图长',(0,-h/2),(0,h/2),center=True,mn=80)
+ b=bl.param(prefix+'纵向图长',(0,-h/2),(0,h/2),center=True,mn=20 if kind>=27 else 80)
  stretch(a,[pn],[1,2]);stretch(a,[pn],[0,3],'Base')
  stretch(b,[pn],[2,3]);stretch(b,[pn],[0,1],'Base')
  return a,b
@@ -84,6 +91,9 @@ def build():
  for sty,fn,family,num in [('铁路标识中文','f017.ttf','汉仪中黑简',8326),('铁路标识英文','arial.ttf','Arial',34)]:
   st=pr.d.styles.new(sty,dxfattribs={'font':fn});st.set_xdata('ACAD',[(1000,family),(1071,num)])
  bl=Dyn(pr,'XYD_RAIL_TEMPLATE')
+ if d.mode in plate_modes:
+  plates()
+  return
  if kind>=3:
   panelset()
   return
@@ -143,7 +153,7 @@ def finish(states,a,b):
   if lines[k].strip()=='5':handle=lines[k+1]
   if rec=='INSERT' and handle in inserts and lines[k].strip()=='10':
    g=inserts[handle]
-   out+=[' 41','@s'+g+'@',' 42','@s'+g+'@',' 43','@s'+g+'@',' 10','@x'+g+'@'];continue
+   out+=[' 41','@s'+g+'@',' 42',('@v' if d.mode=='wall' else '@s')+g+'@',' 43','@s'+g+'@',' 10','@x'+g+'@'];continue
   if rec=='INSERT' and handle in inserts and lines[k].strip()=='20':
    out+=[' 20','@y'+inserts[handle]+'@'];continue
   out+=lines[k:k+2]
@@ -165,6 +175,13 @@ def finish(states,a,b):
  s=re.sub(r'(1001\nACAD\n1000\n)(汉仪中黑简|Arial)',lambda m:m[1]+('@cn@' if m[2]=='汉仪中黑简' else '@en@'),s)
  s=s.replace('WipeOut\n 90\n127\n','WipeOut|Product Desc: Object Enabler for WipeOut entity | Company: Autodesk, Inc. | WEB Address: www.autodesk.com\n 90\n2175\n')
  s=s.replace('283\n0\n360\n0\n 71\n2\n','283\n0\n290\n0\n360\n0\n 71\n2\n')
+ if d.mode=='round':
+  for v,k in [(d.width*.5,'rw'),(d.height*.5,'rh')]:
+   for sign in (-1,1):
+    s=s.replace('\n'+str(sign*(v-16.123456))+'\n','\n@'+k+str(sign)+'@\n')
+  assert all('@'+axis+str(sign)+'@' in s for axis in ('rw','rh') for sign in (-1,1))
+ if d.mode=='wall':
+  for c in (0xfff100,0x00a1e9):s=s.replace('420\n'+str(c)+'\n','420\n@bg'+str(c)+'@\n')
  resources[10+6*kind+variant]=s
  resources[10+6*kind+4]='\n'.join(slots)
  resources[10+6*kind+5]='\n'.join(layout)
@@ -199,13 +216,13 @@ def screenaxes(mid,left,right,options):
 def color(c):return ((c>>16)&255,(c>>8)&255,c&255)
 def record(*values):layout.append(' '.join(str(round(t,6)) if type(t)==float else str(t) for t in values))
 def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
- src=catalog[str(ref)]
+ src=(increment if kind==26 else catalog)[str(ref)]
  X,Y=origin
  def take(x,w):
   if d.mode!='gate':return True
   v=x+w/2
   return ('L' if v<2100 else 'R' if v>5900 else 'M')==region
- art=[a for a in src['art'] if take(a[2],a[4])]
+ art=[a for a in src.get('art',[]) if take(a[2],a[4])]
  lines=[a for a in src['words'] if take(a[1],a[3])]
  if not art and not lines:return []
  group=f'{i:02}'+side;els=[]
@@ -213,7 +230,8 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
  if base:X=math.copysign(d.width*.5,-base)+base
  fg=0xe0b282 if ref==1236 else 0xffffff
  if side=='S':fg=-1
- record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')))
+ # In the last standalone platform layout the bilingual column ends at the number.
+ record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')),*([0,'R'] if ref==94678 else []))
  # Store each picture at its original offset. Text columns can then push arrows apart.
  for j,c,x,y,w,h,paths in art:
   tag='P'+str(j)
@@ -224,7 +242,7 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
     e=child.add_hatch(color=0);e.set_solid_fill(color=0,style=0)
     for n,ring in enumerate(rings):e.paths.add_polyline_path(ring,is_closed=True,flags=1 if not n else 0)
   e=bl.b.add_blockref(block,(0,0),dxfattribs={'color':0})
-  if tint:e.rgb=color(c)
+  if tint or safety(c):e.rgb=color(c)
   inserts[e.dxf.handle]=tag;els.append(e)
   record('A',tag,x,y,w,h)
  if not art and not lines:raise ValueError(ref)
@@ -234,6 +252,7 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
   en=word.isascii()
   suffix='英文' if en else '中文'
   role=langName+str(int(en))
+  if kind==26 and word=='A':suffix='字母';role='检票'+side+'字母1'
   if word.isdigit():
    numbers+=1;suffix='编号'+('二' if numbers==2 else '')
    role=('站台'+side if d.mode=='screen' and kind!=6 else '标识')+suffix+'1'
@@ -279,9 +298,10 @@ def panelset():
  W,H=d.width,d.height
  if d.mode=='screen':
   l,s,r=d.panels[0]
-  mid=panel(d.sw,d.sh,0,color(catalog[str(s)]['bg']))
+  source=increment if kind==26 else catalog
+  mid=panel(d.sw,d.sh,0,color(source[str(s)]['bg']))
   X=(W+d.sw)/2
-  bg=color(catalog[str(l or r)]['bg'])
+  bg=color(source[str(l or r)]['bg'])
   left=panel(W,H,-X,bg);right=panel(W,H,X,bg)
   w,h,sw,sh=screenaxes(mid,left,right,[(l,r) for l,s,r in d.panels])
  elif d.mode in ('floor','split'):
@@ -329,9 +349,163 @@ def panelset():
   states[f'{i:02} '+name]=cur
  finish(states,sw if d.sw else w,sh if d.sw else h)
 
+def artblock(ref,parts,role):
+ # One INSERT per picture. Keep overlapping parts in PDF paint order.
+ name=('XYD_RAIL_GUIDE_'+str(ref) if ref==4552 else 'XYD_RAIL_ART2_'+str(ref))+role+('_C' if tint else '_L')
+ child=pr.d.blocks.new(name);child.block_record.dxf.explode=0
+ # In the steam warning the CDR overpaints solid black with a smaller
+ # yellow triangle. Cut that area out when there is no background ink.
+ cutout={4585:4586,4636:4637,4644:4645}
+ # Keep the frame on top. Intersect the red stripe with its inner edge
+ # so regenerating or sorting the hatches cannot paint over the frame.
+ frame={1536:1557,1576:1597,1605:1626}.get(ref)
+ if frame:
+  from shapely.geometry import Polygon
+  border=next(p for j,c,p in parts if j==frame)
+  inner=Polygon(border[0][1])
+  parts=sorted(parts,key=lambda z:2 if z[0]==frame else 1 if safety(z[1]) else 0)
+ for j,c,loops in parts:
+  if frame and safety(c):
+   cut=Polygon(loops[0][0]).intersection(inner)
+   assert cut.geom_type=='Polygon' and cut.area>1000
+   loops=[[[*list(cut.exterior.coords)[:-1]]]]
+  if not tint:
+   if j in cutout.values():continue
+   if j in cutout:
+    inner=next(p for idx,_,p in parts if idx==cutout[j])
+    assert len(loops)==len(inner)==len(loops[0])==len(inner[0])==1
+    loops=[[loops[0][0],inner[0][0]]]
+  outline=not tint and (j in (1362,1363,1364,1365,1366,1367,1368,1369,3147,3156,4674,3024)
+   or 2958<=j<=2967 or j in (3025,3026,3057,3058,4552,4553)
+   or c in (0xfff100,0xfbef09) or (ref==1827 and c==0xffffff and j in (1842,1854,1890,1898,1908,1914,1920,1927,1933)))
+  if ref==3207 and c==0xfff100:continue
+  if j==3024:outline=True
+  for rings in loops:
+   if outline:
+    for pts in rings:
+     e=child.add_lwpolyline(pts,close=True,dxfattribs={'color':0})
+     if safety(c):e.rgb=color(c)
+    continue
+   e=child.add_hatch(color=0);e.set_solid_fill(color=0,style=0)
+   if tint or safety(c):e.rgb=color(c)
+   for n,ring in enumerate(rings):e.paths.add_polyline_path(ring,is_closed=True,flags=1 if not n else 0)
+ e=bl.b.add_blockref(name,(0,0),dxfattribs={'color':0})
+ inserts[e.dxf.handle]='P'+str(ref)+role
+ return e
+
+def rounded(w,h,c):
+ # Stretch two tangency points per corner. Radius is substituted before DXFIN.
+ W,H=d.width/2,d.height/2
+ r=16.123456
+ pts=[(-W+r,-H),(W-r,-H),(W,-H+r),(W,H-r),(W-r,H),(-W+r,H),(-W,H-r),(-W,-H+r)]
+ frame=bl.b.add_lwpolyline([(x,y,math.sqrt(2)-1 if n%2 else 0) for n,(x,y) in enumerate(pts)],'xyb',close=True,dxfattribs={'color':0})
+ els=[frame]
+ for par,hi,lo in [(w,[1,2,3,4],[0,5,6,7]),(h,[3,4,5,6],[0,1,2,7])]:
+  bl.stretch(par,[(frame,hi)]);bl.stretch(par,[(frame,lo)],point='Base')
+ if tint:
+  def solid(q):
+   e=bl.b.add_solid(q);e.rgb=color(c);els.append(e);return e
+  mid=solid([(-W+r,-H),(W-r,-H),(-W+r,H),(W-r,H)])
+  stretch(w,[[mid]],[1,2]);stretch(w,[[mid]],[0,3],'Base')
+  stretch(h,[[mid]],[2,3]);stretch(h,[[mid]],[0,1],'Base')
+  for sx in (-1,1):
+   X=sx*W;U=sx*(W-r)
+   side=solid([(X,-H+r),(U,-H+r),(X,H-r),(U,H-r)])
+   stretch(h,[[side]],[2,3]);stretch(h,[[side]],[0,1],'Base')
+   bl.move(w,[side],point='End' if sx>0 else 'Base')
+   for sy in (-1,1):
+    Y=sy*H;V=sy*(H-r)
+    corner=bl.b.add_hatch();corner.set_solid_fill(color=0);corner.rgb=color(c)
+    corner.paths.add_polyline_path([(U,V,0),(X,V,(math.sqrt(2)-1)*sx*sy),(U,Y,0)],is_closed=True)
+    els.append(corner)
+    bl.move(w,[corner],point='End' if sx>0 else 'Base')
+    bl.move(h,[corner],point='End' if sy>0 else 'Base')
+ return els
+
+def plates():
+ global u
+ W,H=d.width,d.height
+ mid=[mask(W,H)] if wipe else []
+ w,h=pair(mid,W,H,minw=20)
+ if d.mode=='fixed':
+  for axis in (w,h):
+   n=bl.nodes[axis];n[n.index((96,1))]=(96,3)
+   n[next(k for k,v in enumerate(n) if v[0]==141)]=(141,W if axis==w else H)
+   n[n.index((142,0))]=(142,W if axis==w else H)
+ if d.mode=='post':
+  pole=[box(bl.b,100,580,0,-890)]
+  if tint:
+   for j in range(10):
+    x=-50+j*10
+    strip=bl.b.add_solid([(x,-1180),(x+10,-1180),(x,-600),(x+10,-600)])
+    strip.rgb=(int(251-abs(j-4.5)*13),)*3;pole.append(strip)
+  bl.move(h,pole,point='Base');mid+=pole
+ u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100)
+ states={};frames={};trains=[]
+ for i,(title,ref) in enumerate(zip(d.states,d.panels),1):
+  src=increment[str(ref)];key=str(i);group=f'{i:02}M'
+  bg=src['bg']
+  # Reuse identical frame geometry across visibility states.
+  framekey=(bg if tint else 0) if bg>=0 else -1
+  if framekey not in frames:
+   if bg<0:pn=[]
+   elif d.mode=='round':pn=rounded(w,h,bg)
+   else:
+    pn=panel(W,H,0,color(bg),False)
+    stretch(w,[pn],[1,2]);stretch(w,[pn],[0,3],'Base')
+    stretch(h,[pn],[2,3]);stretch(h,[pn],[0,1],'Base')
+   frames[framekey]=pn
+  cur=mid+frames[framekey]
+  record('F',key,W,H,0,0)
+  # Horizontal icon + caption, captions below an icon, or a framed inset.
+  align='L' if (kind in (27,28,39,50,52) or d.mode=='round' and src['w']>src['h']
+   or ref in (2190,2192,2167,2166,2932,3139,3146)) else 'C'
+  record('G',group,key,0,0,0,src['fg'],src['h'],0,src['w'],align)
+  els=[]
+  layers=collections.defaultdict(list)
+  for item in src['parts']:
+   j=item[0]
+   # F stays fixed. R follows the right edge of a growing caption.
+   role='A'
+   if (1362<=j<=1369 or j in (2128,3184,3185,3152,3168,3025,3026,3057,3058,4552,4553)
+       or kind in (45,48,56)):role='F'
+   elif j==2132 or ref==2944:role='R'
+   elif j==2131:role='L'
+   elif ref in (3025,3057,4552) and j==ref+31:role='D'
+   layers[role].append(item)
+  for role,parts in layers.items():
+   els.append(artblock(ref,parts,role))
+   xx,yy=zip(*(pt for _,_,polys in parts for poly in polys for ring in poly for pt in ring))
+   record('A','P'+str(ref)+role,min(xx),min(yy),max(xx)-min(xx),max(yy)-min(yy))
+  seen=collections.Counter()
+  for word,x,y,a,b,*special in sorted(src['words'],key=lambda v:(v[0].isascii(),-v[2])):
+   en=word.isascii()
+   role='编号' if word.replace(' ','').isdigit() else '英文' if en else '中文'
+   seen[role]+=1
+   suffix=role+(str(seen[role]) if seen[role]>1 else '')
+   tag=f'{i:02}主'+suffix
+   idx=len(slots)
+   # Do not overwrite a wrapped caption with a different state's entire line.
+   link=word+suffix+str(int(en))
+   slots.append('|'.join((group,tag,link,word)))
+   record('T',idx,x,y,a,b,1,1,*special)
+   e=bl.b.add_point((0,0));points[e.dxf.handle]=idx;els.append(e)
+   if special:
+    att=bl.b.add_point((0,0));points[att.dxf.handle]=1000+idx;cur.append(att)
+  if d.mode=='coach':trains+=els
+  else:
+   t=calibrated(key,w,h)
+   for p in (u,t):bl.scale(p,els,(0,0))
+  states[f'{i:02} '+title]=cur+els
+ if trains:
+  for p in (u,calibrated('1',w,h)):bl.scale(p,trains,(0,0))
+ finish(states,w,h)
+
 metadata=[]
-for kind,d in enumerate(library):
- metadata.append('|'.join(map(str,[d.name,d.mode,d.width,d.height,d.sw,d.sh,*d.states])))
+for kind,d in enumerate(library+[legacy_guide]):
+ mode=d.mode+'~'+str(int(kind in unlit))
+ if d.mode in plate_modes:mode+='~'+','.join(str(increment[str(j)]['w'])+'x'+str(increment[str(j)]['h']) for j in d.panels)
+ if d is not legacy_guide:metadata.append('|'.join(map(str,[d.name,mode,d.width,d.height,d.sw,d.sh,*d.states])))
  for variant in range(4):
   tint=variant&1;wipe=variant&2
   build()

@@ -67,18 +67,24 @@ namespace XYDSignTool.Rail
         }
         [CommandMethod("XYD_RAIL_INSERT")]
         public void Insert()=>Change(d=>{
-            int k=RailDialog.Choose("插入铁路标识",Sign.Names);
+            int k=RailDialog.ChooseSign();
             if(k<0)return;
             var s=new Sign(k);d.CurrentFonts(s);
-            if(!RailDialog.Edit(s,true))return;
+            int[] rows=null;double gap=40;
+            if(s.Mode=="coach"&&!RailDialog.Coaches(s,out rows,out gap))return;
+            if(rows==null&&!RailDialog.Edit(s,true))return;
             var pt=Doc.Editor.GetPoint("\n指定标识中心点");
             if(pt.Status!=PromptStatus.OK)return;
+            if(rows!=null){
+                int n=d.PlaceCoaches(s,pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),rows,gap);
+                Say("已插入 "+rows.Length+" 个编组块，共 "+n+" 块车厢位置标。");return;
+            }
             var id=d.Prepare(new[]{s})[s.Key];
             d.Place(s,id,pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),d.Db.CurrentSpaceId);
         });
         [CommandMethod("XYD_RAIL_LIBRARY")]
         public void Library()=>Change(d=>{
-            var pt=Doc.Editor.GetPoint("\n指定全套标识左上第一块的中心点（四列排列）");
+            var pt=Doc.Editor.GetPoint("\n指定全套标识左上第一块的中心点（八列排列）");
             if(pt.Status!=PromptStatus.OK)return;
             int n=d.PlaceLibrary(pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),Tick);
             Say("已插入 "+Sign.Names.Length+" 种标识，共 "+n+" 个状态。");
@@ -93,27 +99,40 @@ namespace XYDSignTool.Rail
         });
         [CommandMethod("XYD_RAIL_REFRESH")]
         public void Refresh()=>Change(d=>d.Refresh(d.All().ToList(),true));
-        [CommandMethod("XYD_RAIL_FONT")]
+        [CommandMethod("XYD_RAIL_FONT",CommandFlags.UsePickSet)]
         public void Font()=>Change(d=>{
-            var font=new Sign(0);d.CurrentFonts(font);
-            if(!RailDialog.Fonts(font))return;
-            var work=new List<Sign>();
-            foreach(var id in d.All()){
+            int scope=RailDialog.Choose("标识字体 · 修改范围",new[]{"单个标识","框选标识","全图标识（模型与全部布局）"});
+            if(scope<0)return;
+            var targets=new List<Sign>();
+            if(scope==0)targets.Add(One(d));
+            else foreach(var id in scope==1?Pick():d.All().ToArray()){
                 Tick();
-                var s=d.Load(id);if(s.Mask==s.Full)continue;
-                s.Cn=font.Cn;s.En=font.En;work.Add(s);
+                var s=d.Load(id,false);
+                if(s!=null&&s.Mask!=s.Full)targets.Add(s);
             }
-            d.Styles(font);d.Replace(work,Tick);
-            Say("已更新 "+work.Count+" 个标识的文字样式。");
+            if(scope!=2&&(targets.Count==0||targets[0].Mask==targets[0].Full)){
+                Say("所选对象中没有可编辑的铁路标识文字。");return;
+            }
+            var font=scope==0?targets[0]:new Sign(0);
+            if(scope!=0)d.CurrentFonts(font);
+            if(!RailDialog.Fonts(font,targets,scope,out string cn,out string en,out string source))
+                throw new OperationCanceledException();
+            bool remember=scope==2&&source==null;
+            var work=targets.Select(s=>d.Load(s.Id));
+            int n=d.ApplyFonts(work,cn,en,source,remember,Tick);
+            Say("已更新 "+n+" 个标识。"+(remember?"后续插入沿用本次统一的字体。":""));
         });
         static void Background(bool all,bool add,bool wipe=false)
         {
             Change(d=>{
                 var list=new List<Sign>();
-                var ids=all?d.All().ToArray():Pick();
+                var ids=all?d.All().ToArray():d.SelectedRows(Pick(),wipe,add).ToArray();
                 foreach(var id in ids){
                     Tick();
-                    var s=d.Load(id);if(s==null||!s.Legacy&&(wipe?s.Wipe:s.Tint)==add)continue;
+                    var s=Sign.Read(d.Get<BlockReference>(id));
+                    if(s==null||!s.Legacy&&(wipe?s.Wipe:s.Tint)==add)continue;
+                    s.Reconcile(d.Tr,d.Get<BlockReference>(id),out _);
+                    s.CorrectCaptions();
                     if(wipe)s.Wipe=add;else s.Tint=add;
                     list.Add(s);
                 }

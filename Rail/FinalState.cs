@@ -76,7 +76,7 @@ namespace XYDSignTool.Rail
                     if(d.All().Any())throw new InvalidDataException("仍存在可编辑的铁路标识");
                     foreach(ObjectId layout in d.Get<BlockTable>(db.BlockTableId)){
                         var space=d.Get<BlockTableRecord>(layout);
-                        if(!space.IsLayout)continue;
+                        if(!space.IsLayout&&!Drawing.IsCoachRow(space))continue;
                         foreach(ObjectId id in space){
                             if(!(tr.GetObject(id,OpenMode.ForRead) is BlockReference br))continue;
                             var b=d.Get<BlockTableRecord>(br.BlockTableRecord);

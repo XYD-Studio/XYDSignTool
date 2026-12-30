@@ -4,7 +4,7 @@
 
 ## 1. 留存同一份原稿的两种数据
 
-新版 CDR 保存后，在仓库外建独立目录，只处理原稿副本。旧稿是 CorelDRAW 25 第 1 页，纸面约 1189 × 841 mm。基线导出了 439 个顶层对象、1,332 条 PDF 绘图记录。新稿数量可以不同。
+新版 CDR 保存后，在仓库外建独立目录，只处理原稿副本。Rail1228 是 CorelDRAW 25 第 1 页，纸面 2000 × 2000 mm，1,619 个顶层对象、4,675 条 PDF 绘图记录。上版 V2.2.0 为 1189 × 841 mm，439 个顶层对象、1,332 条绘图记录。新稿数量可以不同。
 
 - **cdr.json**　按 `Pages(1).Shapes` 顺序记录 `i`（从 1 开始的层级编号）、`t`（类型）、`box`（LeftX、BottomY、SizeWidth、SizeHeight，纸面毫米）。组 `t=7` 把子项递归放在 `grp`，文字 `t=6` 记录 Story 的 `text/font/pt`。旧脚本只接受 `Unit == 1` 的英寸文档，坐标乘 25.4。其他单位先换算。
 - **source.pdf**　以同一副本导出，保持页面原尺寸、矢量图形及可编辑文字。上一版用 `PDFSettings.TextAsCurves=False` 和 `PublishToPDF`。检查页码、裁切、色彩、文字是否已转曲。不要复用已有的临时 CDR 副本。
@@ -21,6 +21,21 @@
 - 在 `library.py` 最后追加 `add(...)`。例如 `add('示例','plain',1500,600,[90001,90002],['横排','上下排'])` 中两个编号要换成已合入的面板键。函数自动补 `XYD-` 和“标识”。每一状态对应一个面板项，默认尺寸按毫米。
 - `plain` 为普通牌，`gate` 为中间主组加侧组，`screen` 用 `(左,屏,右)` 和屏宽高，缺侧用 0。`split` 用左右面板对，`floor` 按结构件组装。新增相近类型时复核 `templates.py` 的 `kind` 特例、左右分区阈值、文字色和 `RailSign.cs` 的 `DefaultDimensions/Validate`。旧版 0、1、2 使用 `paths.json` 和 C++ 专用计算。
 
+### Rail1228 的数据边界
+
+- `python Tests/Rail/extract_1228.py <工作目录>` 只适用于 2026-12-28 这次导出。目录中须有同源的 cdr.json、source.pdf，输出 increment.json，检查后再复制回 Tests/Rail。图面文字的 PDF 偏移约 0.0826 mm，发光乘 100、不发光乘 10、挡墙乘 100。172 份面板数据包含动静组合的左右牌和屏幕。字体测量依赖本机 f017.ttf 和 Arial。常规模板重编译不用再读取字体。
+- 旧版 0–25 从原来的 paths.json、catalog.json 取图。26 复用 screen 动作，27–57 使用增量版面和独立的 `XYD_RAIL_ART2_` 图形命名。图标绘制次序、无底色的局部镂空、圆角填充见 `templates.py::artblock/rounded`。保留 PDF 原始序号，后续版本另取图形前缀。图形编号和图块类型下标互相独立。
+- `library.py` 的 unlit_start 当前为 30。追加类型时检查 `templates.py` 的分类编码、位置分支和 `preview.py` 的目录分页，同时更新下方测试。车厢位置标 82 个状态均为固定图形，不用文字独立掩码。多行可编辑文案按行分槽，竖排和等间距字用隐藏属性驱动轮廓。
+- `Sign.Read` 支持三段旧记录与追加状态、圆角、底色的六段记录。Rail1229 的排版定义使用 flow2 签名，刷新时只升级签名过期或需纠正原始拼写的定义。请保留 `Sign.RevisedLayout` 的例外和旧版数据读取路径。按字族绑定独立样式，保留已转曲槽的历史字体。当前 DWG 全图统一后的插入字体存于命名对象字典 `XYD_RAIL_INSERT_FONTS`，取消操作回滚同一事务。
+
+### Rail1229B 站台指引修订
+
+- `python Tests/Rail/extract_guides.py <工作目录>` 绑定 2026-12-29 09:31 原稿，校验 1,629 个对象及 4,693 条 PDF 绘图记录。使用相同副本导出的 cdr.json 和 source.pdf，复核后将生成的 guides.json 放到 Tests/Rail。以 90000 加该页路径号作为发光面板及图形编号。继续保留 catalog.json、increment.json。
+- `library.py` 中 0–29 与 58 是发光，30–57 是不发光。添加类别时显式维护 unlit。58 虽然追加在末尾，但使用普通牌布局。今后以版式而非编号判断模板分支。第 5 种独立指引牌的文字列按原稿靠右。
+- 19 保留原 14 个槽并追加 2 个。22 新版为 3 状态、21 槽，旧版 4 状态、32 槽使用目录之外的兼容模板。生成器在可插入目录之后编译 legacy_guide。Sign.TemplateIndex 根据目录长度定位，DWG 中仍写入 22。对已读出的单个标识请用 s.Pages，以兼容旧图。旧版保持 flow2，四类改版使用 guide1。
+- 对 Rail1229 旧版 01 和 03 副本分别执行 XYDGUIDEOLD 和 XYDGUIDECURVES。核对 guides.txt 和 guidecurves.txt。对 Rail1228 的 01 执行 XYDREFRESH1228。旧图专项数量 74 和 238 都保留。最新图册和交付复核按 243，天正样图名 AllFinal243_t3.dwg。
+- 当前图册还会生成 changes.pdf，新增或重排后同步更新该单页和样本索引。XYDBGTEST 继续使用固定 238 实例对照图。
+
 ## 3. 生成模板并保证旧图可读
 
 ```powershell
@@ -35,7 +50,7 @@ try {
 
 - `templates.py` 和 `dyn.py` 写出 `Native/Rail/RailData.bin`。`Rail.rc` 把它嵌入 C++ DLL。每类型生成无底、配色、遮罩、两者并用共 4 套模板，另存槽位及排版数据。提交源数据、脚本变更和新资源。不要手改二进制。重复生成可能有不同的 DXF 标识符，优先比较解析后的目录、槽位、排版和打印效果。
 - 原生动作、侧别夹点和可见性查 `templates.py::screenaxes/finish`、`dyn.py`。自适应查 `XYDRail.cpp::fit` 和 `Flow.inl`。字体与字形查 `Outline.h` 和 `Rail/TextOutline.cs`。文字槽位由组、属性标签、同步角色、初始值组成，角色尾数 0 中文、1 英文。模板限制每类型最多 62 个文字槽，独立状态使用 32 位掩码。
-- `Rail/RailSign.cs` 的 `XYD_RAIL_V2` 扩展数据保存类型下标、槽位内容、转曲掩码等。旧类型若增加文字槽位，必须让 `Sign.Read` 在按新槽位遍历前迁移旧数组和掩码。若只改旧模板几何，注意 `Signature` 未包含模板版本，`Drawing.Prepare` 会复用同签名的定义。此时需设计版本迁移或重建，不能只靠“刷新标识”。
+- `Rail/RailSign.cs` 的 `XYD_RAIL_V2` 扩展数据保存类型下标、槽位内容、转曲掩码等。旧类型若增加文字槽位，必须让 `Sign.Read` 在按新槽位遍历前迁移旧数组和掩码。若只改旧模板几何，注意除专门迁移的定义外，`Signature` 未包含模板版本，`Drawing.Prepare` 会复用同签名的定义。此时需设计版本迁移或重建，不能只靠“刷新标识”。
 - 插入、替换和批处理查 `RailDrawing.cs`，联动与属性回写查 `Monitor.cs` 和 `Reconcile`，界面查 `RailDialog.cs`、`Core/RibbonBuilder.cs`。导出查 `Commands.cs → Delivery.cs → FinalState.cs`。临时图副本中完成转曲和固化，天正调用 `TSaveAs`。
 
 ## 4. 编译和回归
@@ -48,7 +63,16 @@ pwsh -NoProfile -File Packaging/Build-AutoCADPackage.ps1 -SkipSdkDownload
 
 四组产物在 `Installer/Build/XYDSignTool.bundle/Contents`，每组需有 `XYDSignTool.dll`、`XYDRail.dll`、`XYDImageEmbed.dll`。安装包在 `Installer/Output`。
 
-测试前按实际增量更新 `Library.cs`、`Proof.cs` 中 74 的预期值，保留明确的数量断言。用 VS 开发者 PowerShell 编译测试版，输出目录每次新建。
+### Rail1229 的排版与编组回归
+
+- `python Tests/Rail/check_layout.py <XYDRail.dll绝对路径>` 构建实际轮廓，检查横排双语的可见左边界差小于 0.05 mm。14 类图文牌分别加长中文和英文，核对图标与另一行的缩放比。竖排、上下居中和独立屏幕另按原稿检查。
+- 在空图运行下文测试版的 `XYDLONGTEST`，用 DWG To PDF.pc3 按范围居中横向打印 long.dwg，并将 long.pdf 放入打印目录以生成长文字对照页。`XYDROWTEST` 检查外层块、复制隔离、选中及全图切换、动态和最终态导出。旧 Rail1228 的 01 副本运行 `XYDREFRESH1228` 检查纠错、手改文案和重复刷新。
+- `XYDBGTEST` 对同一份原始 238 状态的 01 副本依次执行加、去、加、重复加、去，读取 timing.txt。每步含提交和重生成，另验状态与遮罩。用相同的测试方法分别编入对照版与新版，在独立进程中依次执行。
+- 修改车厢图形、顺序或签名时，先构建新的原生 DLL 和测试版。在空白公制图中执行 `XYDTRAINCACHE`，不加载用户图纸。将测试 DLL 同目录生成的 Coaches.dwg 原样复制为 `Rail/CoachStates.bin`。这是 82 状态 × 配色开关 × 遮罩开关的 DWG 2018 资源，两个 csproj 均嵌入为 `XYDSignTool.Rail.CoachStates`。重新构建正式与测试 DLL，复测两种遮罩下的配色命令和复制过的车厢编组。当前缓存适用于一批至少 6 块默认字体、300 × 200、图文比例 100 的车厢牌。
+
+### 测试版构建与执行
+
+测试前按实际增量更新 `Library.cs`、`Proof.cs`、`windows.py` 中 243 的预期值。`Fonts.cs` 中的 74 是旧图回归基数，保持不变，保留明确的数量断言。用 VS 开发者 PowerShell 编译测试版，输出目录每次新建。
 
 ```powershell
 $out = Join-Path $PWD ("artifacts/rail/test-" + [guid]::NewGuid().ToString("N"))
@@ -61,5 +85,7 @@ Copy-Item Installer/Build/XYDSignTool.bundle/Contents/AutoCAD2021-2024/XYD*.dll 
 1. 独立 AutoCAD 2024 或 accoreconsole，用新建的空白公制图 `NETLOAD` 加载 `RailTest.dll`。先跑 `XYDALLTEST`，核对 `all.txt` 的插入数量、全部状态及配色检查，执行 `AUDIT`。任何异常都需检查日志，不能只看进程返回码。
 2. 另开空图执行 `XYDRAILPROOFALL`。核对 `compare.txt`、`dialog.png` 和遮罩对照图。该命令会跳过缺失的图纸，必须确认 lib、color、curves、final 各有检查记录。天正样图另行通过真实 `TSaveAs` 生成，按 `Proof.cs` 约定放入测试目录复核。
 3. 三样块回归 `XYDRAILTEST` 在另一输出目录跑，避免同名 color.dwg 覆盖全套。性能用 `XYDRAILPERF`。正式 DLL 在独立进程用 `XYD_RAIL_LIBRARY` 插入全套，再测试去遮罩、加底、加遮罩、重复加遮罩、去底。每项全图操作覆盖模型和布局，复测旧图属性、长文、状态联动和缩放。
-4. 扩容后同步调整 `Drawing.PlaceLibrary` 四列间距、`Library.cs` 的打开视图及 `preview.py` 的总数、页数、目录和裁切坐标。图册使用 CAD 实打的 `newcolor-view.pdf`、`newline.pdf`、`newnoLineMask.pdf`。运行 `python Tests/Rail/preview.py <打印目录>` 后逐页检查边缘和文字。
-5. 更新交接基线和[使用说明](../../Docs/铁路标识全套说明.md)。只有本次获准发布时才按项目惯例更新版本、推送 main、打新标签，并把安装包作为对应 GitHub Release 附件，下载回验。
+4. 空图执行 `XYDFONTS`，然后对 V2.2.0 的 01 样图副本执行 `XYDOLD`。同目录 fonts.txt 应记录分类、单块隔离、选区、全图、重开、取消、旧图连续刷新等结果。`XYDINKTEST` 可单独重建并测试无底色 01。
+5. 图库采用八列，列距 11000、行距 3100。打开视图由 Library.cs 设置，交付用 *-view.dwg。以 0,0 为首块中心，分别对配色版和动态转曲版的副本在 accoreconsole 运行 `windows.script(0,243,"prints")` 和 `windows.script(0,243,"curved")` 生成的脚本。先在打印工作目录建好两个空子目录，使用 DWG To PDF.pc3、ANSI A 横向，关闭对象捕捉。对 line.dwg 和 noLineMask.dwg 按范围居中打印为 newline.pdf、newnoLineMask.pdf。
+6. 用 `python Tests/Rail/compare_plots.py <打印目录>` 对比转曲前后各窗口的 RGB 平均绝对差（另需 Pillow）。用 `python Tests/Rail/preview.py <打印目录>` 生成 preview.pdf，检查页数、目录、裁切、文字和无底色警示图标。另对 01 运行 `windows.script(69,156,"plain")`，打印工作目录中存在该子目录时 preview.py 将同时生成 contrast.pdf。
+7. 更新交接基线和[使用说明](../../Docs/铁路标识全套说明.md)。只有本次获准发布时才按项目惯例更新版本、推送 main、打新标签，并把安装包作为对应 GitHub Release 附件，下载回验。

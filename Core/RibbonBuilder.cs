@@ -219,7 +219,7 @@ namespace XYDSignTool
             AddCompactColumn(rail,
                 CreateButton("插入标识", "XYD_RAIL_INSERT ", "block"),
                 CreateButton("编辑标识", "XYD_RAIL_EDIT ", "edit"),
-                CreateButton("全图字体", "XYD_RAIL_FONT ", "replacetext"));
+                CreateButton("标识字体", "XYD_RAIL_FONT ", "replacetext"));
             AddCompactColumn(rail,
                 CreateButton("选中加底", "XYD_RAIL_BG ", "setcolor"),
                 CreateButton("选中去底", "XYD_RAIL_NOBG ", "plfill"),

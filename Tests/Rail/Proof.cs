@@ -14,14 +14,14 @@ public class Proof
     [CommandMethod("XYDRAILPROOFALL")]
     public static void Check(){
         File.WriteAllText(Path.Combine(Dir,"compare.txt"),"Proof\n");
-        foreach(string name in new[]{"lib","color","curves","final","AllFinal74_t3"}){
+        foreach(string name in new[]{"lib","color","curves","final","AllFinal243_t3"}){
             string path=Path.Combine(Dir,name+".dwg");
             if(File.Exists(Path.Combine(Dir,name+"-view.dwg")))path=Path.Combine(Dir,name+"-view.dwg");
             if(!File.Exists(path))continue;
             try{
                 bool plain=name=="final"||name.EndsWith("_t3");
-                if(plain)FinalState.Verify(path,74);
-                else if(name=="curves")Delivery.Verify(path,74);
+                if(plain)FinalState.Verify(path,243);
+                else if(name=="curves")Delivery.Verify(path,243);
                 using(var db=new Database(false,true)){
                     db.ReadDwgFile(path,FileOpenMode.OpenForReadAndAllShare,true,"");db.CloseInput(true);
                     int qty=XYDSignTool.SignExtractor.ExtractFromDatabase(db,true).Count;
@@ -47,15 +47,15 @@ public class Proof
                                 var s=d.Load(id,false);
                                 Ensure(s.Wipe&&s.Tint==(name!="lib"),"appearance");
                                 Drawing.Write(br);
-                                s.State=(s.State+1)%Sign.States[s.Kind].Length;
-                                s.Size[0]*=.8;
+                                s.State=(s.State+1)%s.Pages.Length;
+                                if(!s.Fixed)s.Size[0]*=.8;
                                 s.Parameters(br,true);
                                 var reloaded=d.Load(id,false);
                                 Ensure(s.State==reloaded.State&&Math.Abs(reloaded.Size[0]-s.Size[0])<.01,"dynamic");
                             }
                         }
                         Log(name+" "+db.OriginalFileVersion+" "+vp.CenterPoint+" "+vp.Width+" "+vp.Height+" qty "+qty+" count "+count+" masks "+masks+" dyn masters "+masters);
-                        Ensure(count==74&&qty==0,"scope");
+                        Ensure(count==243&&qty==0,"scope");
                         t.Abort();
                     }
                 }

@@ -3,5 +3,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)Run.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Library.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Proof.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Fonts.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Adjust.cs" />
     </ItemGroup>
 </Project>

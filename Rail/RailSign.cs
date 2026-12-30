@@ -34,12 +34,13 @@ namespace XYDSignTool.Rail
         internal static string[][] Catalog()=>Marshal.PtrToStringUni(RailCatalog()).Split('\n').Select(l=>l.Split('|')).ToArray();
         internal static string[][] Map(int k)
         {
-            return Marshal.PtrToStringUni(RailMap(k)).Split('\n').Select(l=>l.Split('|')).ToArray();
+            var data=Marshal.PtrToStringUni(RailMap(k));
+            return string.IsNullOrEmpty(data)?new string[0][]:data.Split('\n').Select(l=>l.Split('|')).ToArray();
         }
         internal static void Build(Sign s,string name,string path)
         {
             // Terminate the last field too. A cleared number or floor suffix is a valid empty row.
-            Check(RailBuild(s.Kind,s.Appearance,s.Mask,name,s.Cn,s.En,string.Join("\n",s.Lines)+"\n",path));
+            Check(RailBuild(s.TemplateIndex,s.Appearance,s.Mask,name,s.Cn,s.En,string.Concat(s.Lines.Select(line=>line+"\n"))+s.Options+"\n",path));
         }
         internal static List<double[]> Rings(string family,string text,int flags)
         {
@@ -56,19 +57,64 @@ namespace XYDSignTool.Rail
     {
         internal const string AppId="XYD_RAIL_V2";
         internal const string Chinese="铁路标识中文", English="铁路标识英文";
-        internal const string DefaultCn="汉仪中黑简", DefaultEn="Arial";
+        internal const string DefaultCn="汉仪中黑简", DefaultEn="Arial", BusinessCn="幼圆";
+        internal string TemplateCn=>(Kind==17||Kind==49)?BusinessCn:DefaultCn;
+        internal static string Family(string name)
+        {
+            if(string.Equals(name,"HYZhongHeiJ",StringComparison.OrdinalIgnoreCase))return DefaultCn;
+            if(string.Equals(name,"YouYuan",StringComparison.OrdinalIgnoreCase))return BusinessCn;
+            if(string.Equals(name,"SimSun",StringComparison.OrdinalIgnoreCase))return "宋体";
+            if(string.Equals(name,"SimHei",StringComparison.OrdinalIgnoreCase))return "黑体";
+            if(string.Equals(name,"Microsoft YaHei",StringComparison.OrdinalIgnoreCase))return "微软雅黑";
+            return name;
+        }
+        internal bool HasLive(bool english)=>Indices.Any(i=>!Outlined(i)&&Map[i][2].EndsWith(english?"1":"0"));
+        internal bool ChangeFonts(string cn,string en,string source)
+        {
+            bool Matches(string face)=>source==null||string.Equals(Family(face),Family(source),StringComparison.OrdinalIgnoreCase);
+            bool changeCn=Matches(Cn)&&cn!=null&&Family(Cn)!=cn&&HasLive(false);
+            bool changeEn=Matches(En)&&en!=null&&Family(En)!=en&&HasLive(true);
+            if(!changeCn&&!changeEn)return false;
+            foreach(int i in Indices.Where(Outlined))
+                if(Frozen[i]==null)Frozen[i]=Map[i][2].EndsWith("1")?En:Cn;
+            if(changeCn)Cn=cn;
+            if(changeEn)En=en;
+            return true;
+        }
         internal static readonly string[][] Library=Native.Catalog();
         internal static readonly string[] Names=Library.Select(r=>r[0]).ToArray();
         internal static readonly string[][] States=Library.Select(r=>r.Skip(6).ToArray()).ToArray();
-        internal string Mode=>Library[Kind][1];
+        static readonly string[][] Modes=Library.Select(r=>r[1].Split('~')).ToArray();
+        internal static int[] Kinds(int category)=>Enumerable.Range(0,Names.Length).Where(k=>Modes[k][1]==category.ToString()).ToArray();
+        internal string Mode=>Modes[Kind][0];
+        internal bool Fixed=>Mode=="fixed";
+        internal double Radius=16;
+        internal int WallColor=-1;
+        internal string Options=>F(Radius)+" "+WallColor+" "+F(Mode=="wall"?Size[0]/Size[1]*.08:1);
+        internal bool Variable=>Modes[Kind].Length>2&&Mode!="coach";
+        internal void ChangeState(int page)
+        {
+            double w=Size[0],h=Size[1];
+            DefaultDimensions();
+            bool standard=Math.Abs(Size[0]-w)<.01&&Math.Abs(Size[1]-h)<.01;
+            State=page;
+            if(standard&&Variable)DefaultDimensions();
+            else {Size[0]=w;Size[1]=h;}
+        }
         internal bool Screen=>Mode=="screen";
         internal int Appearance=>(Tint?1:0)+(Wipe?2:0);
         internal bool Wipe=true, Legacy;
         internal static readonly string[] Tags={"标识宽度","标识高度","动态屏宽度","动态屏高度","图文比例"};
         internal const string SeparateTag="独立状态编号";
-        string SeparateValue=>Separate==0?"0":string.Join(",",Enumerable.Range(0,States[Kind].Length).Where(Independent).Select(i=>(i+1).ToString("00")));
+        string SeparateValue=>Separate==0?"0":string.Join(",",Enumerable.Range(0,Pages.Length).Where(Independent).Select(i=>(i+1).ToString("00")));
         internal static readonly string[] Props={"外框横向图长","外框纵向图长","屏幕横向图长","屏幕纵向图长","图文微调图长"};
         internal readonly int Kind;
+        // Type 22 formerly allowed two numbers per side. Keep its four-state
+        // definition outside the insertion catalog for lossless editing/export.
+        static readonly string[] OldGuideStates={"左右单号","左右双号","左双号直行／右单号","左单号／右双号直行"};
+        internal readonly bool OldGuide;
+        internal int TemplateIndex=>OldGuide?Library.Length:Kind;
+        internal string[] Pages=>OldGuide?OldGuideStates:States[Kind];
         internal readonly string[][] Map;
         internal string[] Text;
         internal string[] Frozen;
@@ -82,23 +128,27 @@ namespace XYDSignTool.Rail
         internal IEnumerable<int> Indices => Enumerable.Range(0,Map.Length);
         internal IEnumerable<int> Dims => Screen?new[]{0,1,2,3,4}:new[]{0,1,4};
         internal string Prop(int i) => Screen&&i<2?Props[i].Replace("外框","单牌"):Props[i];
-        internal Sign(int k)
+        internal Sign(int k,bool oldGuide=false)
         {
-            Kind=k; Map=Native.Map(k); Text=Map.Select(row=>row[3]).ToArray();
+            Kind=k; OldGuide=oldGuide; Cn=TemplateCn; Map=Native.Map(TemplateIndex); Text=Map.Select(row=>row[3]).ToArray();
             Frozen=new string[Map.Length];
             Size=Library[k].Skip(2).Take(4).Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).Concat(new[]{100d}).ToArray();
         }
         internal void DefaultDimensions()
         {
+            if(Variable){
+                var pair=Modes[Kind][2].Split(',')[State].Split('x');
+                Size[0]=int.Parse(pair[0]);Size[1]=int.Parse(pair[1]);return;
+            }
             Size[0]=double.Parse(Library[Kind][2],CultureInfo.InvariantCulture);
-            if(Kind==0&&State>=6||Kind==19&&State>=5)Size[0]=1500;
+            if(Kind==0&&State>=6||Kind==19&&(State==5||State==6))Size[0]=1500;
             if(Kind==12&&State==1)Size[0]=1000;
             if(Kind==20&&State==1)Size[0]=800;
         }
         internal static string F(double d)=>d.ToString("0.########",CultureInfo.InvariantCulture);
         internal bool Outlined(int i)=>(Mask&(1L<<i))!=0;
         internal int Page(int i)=>int.Parse(Map[i][0].Substring(0,2))-1;
-        internal bool Independent(int page)=>(Separate&(1<<page))!=0;
+        internal bool Independent(int page)=>page<32&&(Separate&(1<<page))!=0;
         internal IEnumerable<int> Linked(int i)=>Indices.Where(j=>Map[i][2]==Map[j][2]&&
             (Page(i)==Page(j)||(!Independent(Page(j))&&!Independent(Page(i)))));
         internal void Edit(int i,string value,bool curve)
@@ -126,7 +176,9 @@ namespace XYDSignTool.Rail
         internal void Validate()
         {
             foreach(int i in Dims){
-                double min=i==4?1:i%2==1?80:100;
+                double min=i==4?1:Modes[Kind].Length>2?20:i%2==1?80:100;
+                if(Mode=="round"&&!(Radius>=0&&Radius<=Math.Min(100,Math.Min(Size[0],Size[1])*.5)))
+                    throw new ArgumentException("圆角半径须在 0 至 100 毫米之间，且不超过短边的一半");
                 if(Mode=="floor"&&i<2)min=i==0?750:1250;
                 if(Mode=="split"&&i==0)min=200;
                 if(Mode=="gate"&&i==0)min=Kind==1?500:510;
@@ -136,13 +188,29 @@ namespace XYDSignTool.Rail
         }
         // Only the definition geometry affects sharing. Transform and independent flags belong to the instance.
         internal IEnumerable<string> Lines=>Indices.Select(i=>Text[i]+(Outlined(i)?"\t"+(Frozen[i]??(Map[i][2].EndsWith("1")?En:Cn)):""));
-        internal string Key=>string.Join("\n",new[]{Kind.ToString(),(4+Appearance).ToString(),Mask.ToString(),Cn,En}.Concat(Lines));
+        internal string Key=>StoredKey+(Mode=="round"||Mode=="wall"?"\n"+Options:"");
+        string StoredKey=>string.Join("\n",new[]{Kind.ToString(),(4+Appearance).ToString(),Mask.ToString(),Cn,En}.Concat(Lines));
         internal string Signature {
             get {
                 using(var hash=System.Security.Cryptography.SHA256.Create())
-                    return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(Key)));
+                    return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(DefinitionKey)));
             }
         }
+        // A new geometry signature upgrades old definitions only on explicit refresh.
+        internal bool RevisedLayout=>Kind!=57&&Kind!=18&&Kind!=25;
+        internal bool CorrectCaptions(){
+            if(Kind!=30&&Kind!=50)return false;
+            bool changed=false;
+            foreach(int i in Indices.Where(i=>!Outlined(i))){
+                bool previous=Kind==30?Text[i]=="Reatrooms":Text[i]=="Bewareo Of Gap"||Text[i]=="Mind the Gap";
+                if(!previous||Map[i][3]!=(Kind==30?"Restrooms":"Beware of Gap"))continue;
+                Text[i]=Map[i][3];changed=true;
+            }
+            return changed;
+        }
+        internal bool RedUpgrade=>!Tint&&(Kind==23||Kind==24);
+        string DefinitionKey=>Kind==19||(Kind==22&&!OldGuide)||Kind==49||Kind==50?"guide1\n"+Key:
+            RevisedLayout?"flow2\n"+Key:Key;
         internal static string Metadata(DBObject obj)
         {
             using(var data=obj.GetXDataForApplication(AppId))
@@ -157,9 +225,9 @@ namespace XYDSignTool.Rail
         }
         internal void Save(BlockReference br)
         {
-            string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(Key));
+            string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(StoredKey));
             if(encoded.Length>14600)throw new ArgumentException("这个标识的总文字过长");
-            Mark(br,Separate+"|"+string.Join(",",Size.Select(F))+"|"+encoded);
+            Mark(br,Separate+"|"+string.Join(",",Size.Select(F))+"|"+encoded+"|"+State+"|"+F(Radius)+"|"+WallColor);
         }
         internal static Sign Read(BlockReference br)
         {
@@ -167,8 +235,26 @@ namespace XYDSignTool.Rail
             var meta=Metadata(br);if(meta==null)return null;
             var items=meta.Split('|');
             var fields=Encoding.UTF8.GetString(Convert.FromBase64String(items[2])).Split('\n');
-            var s=new Sign(int.Parse(fields[0])){Id=br.ObjectId,Tint=(int.Parse(fields[1])&1)!=0,Legacy=int.Parse(fields[1])<4,Wipe=int.Parse(fields[1])<4||(int.Parse(fields[1])&2)!=0,Mask=long.Parse(fields[2]),Cn=fields[3],En=fields[4],
+            int kind=int.Parse(fields[0]);
+            var s=new Sign(kind,kind==22&&fields.Length==5+32){Id=br.ObjectId,Tint=(int.Parse(fields[1])&1)!=0,Legacy=int.Parse(fields[1])<4,Wipe=int.Parse(fields[1])<4||(int.Parse(fields[1])&2)!=0,Mask=long.Parse(fields[2]),Cn=fields[3],En=fields[4],
                 Text=fields.Skip(5).ToArray(),Separate=int.Parse(items[0]),Size=items[1].Split(',').Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).ToArray()};
+            if(items.Length>=6){
+                s.State=int.Parse(items[3]);s.Radius=double.Parse(items[4],CultureInfo.InvariantCulture);s.WallColor=int.Parse(items[5]);
+            }
+            // Earlier DWGs contain only the original visibility states. Append new
+            // slots from a linked state, including its outline flag and frozen font.
+            if(kind==19&&s.Text.Length==14&&s.Map.Length==16){
+                int oldCount=s.Text.Length;
+                bool allOutlined=oldCount>0&&s.Mask==(1L<<oldCount)-1;
+                Array.Resize(ref s.Text,s.Map.Length);
+                for(int i=oldCount;i<s.Map.Length;i++){
+                    int source=s.Linked(i).Where(j=>j<oldCount).DefaultIfEmpty(-1).First();
+                    s.Text[i]=source>=0?s.Text[source]:s.Map[i][3];
+                    if(allOutlined||source>=0&&s.Outlined(source))s.Mask|=1L<<i;
+                }
+                s.Legacy=true;
+            }
+            if(s.Text.Length!=s.Map.Length)throw new InvalidDataException("铁路标识文字数量与当前模板不符，请检查插件版本。");
             foreach(var i in s.Indices){
                 int k=s.Text[i].IndexOf('\t');
                 if(k>=0){s.Frozen[i]=s.Text[i].Substring(k+1);s.Text[i]=s.Text[i].Substring(0,k);}
@@ -217,8 +303,12 @@ namespace XYDSignTool.Rail
         {
             var attrs=Attributes(tr,br);
             var before=(double[])Size.Clone();
+            int previous=State;
             Parameters(br,false);
             bool write=false;
+            if(Variable&&State!=previous){
+                int page=State;State=previous;ChangeState(page);write=true;
+            }
             foreach(int i in Dims) {
                 if(!attrs.TryGetValue(Tags[i],out var at))continue;
                 if(at.TextString!=F(before[i])) {
@@ -231,18 +321,20 @@ namespace XYDSignTool.Rail
             if(attrs.TryGetValue(SeparateTag,out var index)&&index.TextString!=SeparateValue){
                 int bits=0;
                 foreach(var word in index.TextString.Split(new[]{',','，',' '},StringSplitOptions.RemoveEmptyEntries)){
-                    if(!int.TryParse(word,out int n)||n<0||n>States[Kind].Length)
+                    if(!int.TryParse(word,out int n)||n<0||n>Pages.Length)
                         throw new ArgumentException("独立状态编号请填写 0 或用逗号分隔的状态序号");
                     if(n>0)bits|=1<<(n-1);
                 }
-                for(int page=0;page<States[Kind].Length;page++)if((bits&(1<<page))!=0)Sync(page,true);
-                for(int page=0;page<States[Kind].Length;page++)if((bits&(1<<page))==0&&Independent(page))Sync(page,false);
+                for(int page=0;page<Pages.Length;page++)if((bits&(1<<page))!=0)Sync(page,true);
+                for(int page=0;page<Pages.Length;page++)if((bits&(1<<page))==0&&Independent(page))Sync(page,false);
                 write=true;
             }
             rebuild=!original.SequenceEqual(Text);
             foreach(int i in Indices)if(attrs.TryGetValue(Map[i][1],out var a)&&original[i]!=a.TextString){
                 Edit(i,a.TextString,false);rebuild=true;
             }
+            if(Mode=="wall"&&(Math.Abs(Size[0]-before[0])>.001||Math.Abs(Size[1]-before[1])>.001))rebuild=true;
+            if(Fixed&&(Size[0]!=2000||Size[1]!=400||Size[4]!=100)){DefaultDimensions();Size[4]=100;write=true;}
             Validate();
             if(write){Drawing.Write(br);Parameters(br,true);}
             return write||rebuild||!before.SequenceEqual(Size);

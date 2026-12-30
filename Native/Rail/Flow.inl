@@ -6,12 +6,15 @@ struct Item {
     Rect rect{};
     Label* label=nullptr;
     double placed=0;
+    char orientation='H';
     double width()const{return label?label->width():rect.w;}
 };
 struct Layout {
     string name,key;
     double x=0,y=0,edge=0,height=0,width=0,icon=0,spanY=0,midY=0;
     int color=0,side=0;
+    double sourceWidth=0;
+    char align='C';
     vector<Item> items;
     void flow(){
         double bot=1e9,top=-1e9;
@@ -36,10 +39,12 @@ struct Layout {
             while(j<items.size()&&items[j].rect.x<end-.1){
                 end=max(end,items[j].rect.x+items[j].rect.w);++j;
             }
+            bool captions=(i>0||j<items.size())&&j-i>1;
             for(size_t k=i;k<j;++k){
                 auto& obj=items[k];
-                bool align=obj.label&&obj.rect.w<end-start-.01;
-                double shift=align?0:obj.rect.x-start;
+                if(!obj.label)captions=false;
+                bool inColumn=obj.label&&obj.rect.w<end-start-.01;
+                double shift=inColumn?0:obj.rect.x-start;
                 used=max(used,shift+obj.width());
             }
             if(used>0){
@@ -47,7 +52,9 @@ struct Layout {
                 for(size_t k=i;k<j;++k){
                     auto& obj=items[k];Rect r=obj.rect;
                     double pad=r.x-start,space=end-start-r.w;
-                    if(obj.label&&space>.01){
+                    // Captions following a separate icon column share one ink edge.
+                    if(captions)pad=align=='R'?used-obj.width():0;
+                    else if(obj.label&&space>.01){
                         if(abs(pad-space*.5)<3)pad=(used-obj.width())*.5;
                         else if(abs(space-pad)<4)pad=used-obj.width();
                         else pad=min(pad,used-obj.width());
@@ -61,6 +68,171 @@ struct Layout {
     }
 };
 struct Band {double w=0,h=0,fixed=0;int half=0;vector<Layout> groups;};
+// Preserve the placement of layered safety artwork, frames, and vertical signs.
+// Each editable line has its own CDR ink box. Special layouts retain the original
+// attribute for editing and use the same glyph geometry before and after outlining.
+void plate(Band& band,Layout& g,const string& key){
+    double width=g.sourceWidth,height=g.height;
+    double scale=band.h/height;
+    // Calibrate the nominal glyph size once from the source caption. A longer
+    // replacement grows the column, then the same transform is applied to the
+    // icon, Chinese and English. Keep decorative surrounds at panel scale.
+    double left=width,extra=0,taller=0;
+    for(auto& obj:g.items)if(obj.label){
+        auto& l=*obj.label;
+        auto& r=obj.rect;
+        left=min(left,r.x);
+        if(obj.orientation=='W')continue;
+        const bool rotated=obj.orientation=='R';
+        if(obj.orientation=='V'){
+            auto original=wide(l.original).size();
+            double len=r.h*wide(l.value).size()/original;
+            taller=max(taller,len-r.h);
+            r.y+=r.h-len;r.h=len;
+        }else{
+            auto source=l.original==l.value?l.ink:shape(wide(l.face),wide(l.original));
+            double h=rotated?r.w:r.h,w=rotated?r.h:r.w;
+            double inkHeight=min(h,w*source.height()/max(.00001,source.width()));
+            l.h=inkHeight/max(.00001,l.ink.height());l.wf=1;
+            if(rotated){
+                taller=max(taller,l.width()-r.h);
+                r.y+=r.h-l.width();r.h=l.width();
+            }else extra=max(extra,l.width()-r.w);
+        }
+    }
+    bool aligned=g.align=='L'||(kind==41&&key=="1");
+    if(aligned){
+        double base=0,actual=0;
+        for(auto& item:g.items)if(item.label){
+            base=max(base,item.rect.x+item.rect.w-left);
+            actual=max(actual,item.label->width());
+        }
+        extra=max(0.,actual-base);
+    }
+    double firstGrowth=0;
+    if(kind==43&&key=="1"){
+        extra=0;
+        for(auto& item:g.items)if(item.label){
+            double growth=max(0.,item.label->width()-item.rect.w);
+            if(!item.label->en)firstGrowth=growth;
+            extra+=growth;
+        }
+    }
+    if(kind==30||kind==50){
+        // A centred caption from the source can begin inside the icon if
+        // moved to a shared left edge (door plates and platform gap sign).
+        for(auto& item:g.items)if(aligned&&!item.label&&item.id.back()=='A'){
+            left=max(left,item.rect.x+item.rect.w+.15*item.rect.h);
+            for(auto& line:g.items)if(line.label)
+                extra=max(extra,left+line.label->width()+.08*item.rect.h-width);
+        }
+    }
+    // Centre the ink, not the two source rectangles. Preserve clear space
+    // on BOTH sides even if the original caption sat near the edge.
+    double shiftX=0;
+    if(aligned){
+        double start=width,end=0,margin=0;
+        for(auto& item:g.items){
+            if(item.label)end=max(end,left+item.label->width());
+            else if(item.id.back()=='A'){
+                start=min(start,item.rect.x);
+                margin=max(margin,.15*item.rect.h);
+            }
+        }
+        if(start<width){
+            extra=max(extra,end-start+2*margin-width);
+            shiftX=(width-start-end+extra)*.5;
+        }
+    }
+    double f=scale*fit(key,band.w,band.h,width*scale);
+    const double shrink=min(width/(width+extra),height/(height+taller));
+    const double content=f*shrink;
+    double cy=height*.5;
+    if(kind==27)cy=2250;
+    if(kind==50)cy=160;
+    if(kind==49)cy=627;
+    double originY=cy*(f-content)+taller*content*.5;
+    double originX=aligned?shiftX-extra*.5:0;
+    if(kind==42&&key=="1")originX=extra*.5;
+    if(kind==56){
+        width*=max(1.,wallRatio);
+        height*=max(1.,1/wallRatio);
+    }
+    for(auto& obj:g.items){
+        auto r=obj.rect;
+        if(!obj.label){
+            char role=obj.id.back();
+            bool fixed=role=='F';
+            double k=fixed?f:content;
+            double shift=role=='R'?extra*.5:role=='L'?-extra*.5:originX;
+            double rise=role=='D'?-taller:0;
+            slots["x"+obj.id]=num(-width*k*.5+(fixed?0:shift*k));
+            slots["y"+obj.id]=num(-height*f*.5+(fixed?0:originY+rise*k));
+            slots["s"+obj.id]=num(k*width/g.sourceWidth);
+            slots["v"+obj.id]=num(k*height/g.height);
+            continue;
+        }
+        auto& l=*obj.label;
+        bool composed=obj.orientation!='H';
+        int color=g.color;
+        if(obj.orientation=='W'){
+            r.x=0;r.w=width;r.y=.1875*height;r.h=.625*height;
+            if(wallColor>=0){
+                int c=wallColor;
+                color=((c>>16)*299+((c>>8)&255)*587+(c&255)*114>145000)?0x231916:0xffffff;
+            }
+        }
+        if(composed){
+            auto n=to_string(l.index);
+            // The editable source of a vertical or spaced label is a hidden
+            // attribute. Remove it completely in a converted delivery drawing.
+            string field=to_string(1000+l.index);
+            bool frozen=(mask&(1LL<<l.index))!=0;
+            slots["type"+field]=frozen?"POINT":"ATTDEF";
+            slots["word"+field]=frozen?"100\nAcDbPoint\n 10\n0\n 20\n0\n 30\n0\n":
+                "100\nAcDbText\n"+xy(0,0)+" 30\n0\n 40\n1\n  1\n"+l.value+
+                "\n  7\n铁路标识"+(l.en?"英文":"中文")+"\n100\nAcDbAttributeDefinition\n280\n0\n  3\n"+l.tag+
+                "\n  2\n"+l.tag+"\n 70\n9\n280\n1\n";
+            Ink line;
+            auto add=[&](const Ink& src,double k,double cx,double cy,bool rotate){
+                for(auto& path:src.rings){
+                    line.rings.emplace_back();
+                    for(auto p:path){
+                        double x=(p.x-(src.x+src.r)*.5)*k,y=(p.y-(src.y+src.t)*.5)*k;
+                        Pt q{cx+(rotate?y:x),cy+(rotate?-x:y)};
+                        line.rings.back().push_back(q);line.bound(q);
+                    }
+                }
+            };
+            if(obj.orientation=='R'){
+                add(l.ink,min(r.h/l.ink.width(),r.w/l.ink.height()),0,0,true);
+            }else{
+                auto word=wide(l.value);
+                bool vertical=obj.orientation=='V';
+                double step=vertical?r.h/word.size():r.w/(word.size()+1);
+                vector<Ink> letters;
+                double k=1e9;
+                for(wchar_t ch:word){
+                    letters.push_back(shape(wide(l.face),wstring(1,ch)));
+                    auto& ink=letters.back();
+                    if(!ink.rings.empty())k=min(k,min((vertical?r.w:.9*step)/ink.width(),(vertical?.96*step:r.h)/ink.height()));
+                }
+                for(size_t i=0;i<letters.size();++i){
+                    double offset=(double(i)-.5*(letters.size()-1))*step;
+                    add(letters[i],k,vertical?0:offset,vertical?-offset:0,false);
+                }
+            }
+            l.ink=move(line);l.h=1;l.wf=1;
+        }
+        double x=r.x+r.w*.5-l.width()*.5;
+        if(aligned)x=left+originX;
+        else if(kind==42&&key=="1")x=r.x-extra*.5;
+        else if(kind==43&&key=="1")x=r.x-extra*.5+(l.en?firstGrowth:0.);
+        double y=r.y+r.h*.5-.5*(l.ink.y+l.ink.t)*l.h;
+        placeWord(l,content,(x-width*.5-l.ink.x*l.h)*content,
+            y*content+originY-height*f*.5,color,composed);
+    }
+}
 void layoutAll(){
     map<string,Band> bands;
     istringstream stream(resource(15+kind*6));
@@ -75,12 +247,14 @@ void layoutAll(){
             string key;in>>key;auto& list=bands.at(key).groups;
             list.emplace_back();current=&list.back();current->name=id;
             in>>current->x>>current->y>>current->edge>>current->color>>current->height>>current->side;
+            if(in&&in.rdbuf()->in_avail()>0)in>>current->sourceWidth>>current->align;
         }else{
             if(!current)throw runtime_error("模板缺少图文组");
             Item item;item.id=id;
             auto& r=item.rect;in>>r.x>>r.y>>r.w>>r.h;
             if(type=="T"){
                 in>>r.designW>>r.designH;
+                if(in&&in.rdbuf()->in_avail()>0)in>>item.orientation;
                 auto& labels=groups.at(current->name).lines;
                 int index=stoi(id);
                 auto it=find_if(labels.begin(),labels.end(),[index](auto& l){return l.index==index;});
@@ -93,6 +267,9 @@ void layoutAll(){
     }
     for(auto& entry:bands){
         auto& band=entry.second;
+        if(!band.groups.empty()&&band.groups[0].sourceWidth>0){
+            plate(band,band.groups[0],entry.first);continue;
+        }
         double norm=1,limit=1,main=0,mark=0,outer=0,inner=0,sidebar=0;
         for(auto& g:band.groups){
             g.flow();

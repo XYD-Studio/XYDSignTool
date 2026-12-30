@@ -75,7 +75,7 @@ namespace XYDSignTool.Rail
                            Sign.Attributes(tr,br).Keys.Any(tag=>tag!=Sign.SeparateTag&&!Sign.Tags.Contains(tag)))
                             throw new InvalidDataException("转曲副本仍含可见文字或图块保护失效");
                         var p=br.DynamicBlockReferencePropertyCollection.Cast<DynamicBlockReferenceProperty>();
-                        if(p.Single(x=>x.PropertyName=="标识状态").GetAllowedValues().Length!=Sign.States[s.Kind].Length)
+                        if(p.Single(x=>x.PropertyName=="标识状态").GetAllowedValues().Length!=s.Pages.Length)
                             throw new InvalidDataException("状态不完整");
                         count++;
                     }

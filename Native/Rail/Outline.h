@@ -55,7 +55,8 @@ struct Face {
         prev=SelectObject(dc,font);
         wchar_t name[128]={};
         GetTextFaceW(dc,128,name);
-        if(_wcsicmp(name,family.c_str()) && !(family==L"汉仪中黑简"&&!_wcsicmp(name,L"HYZhongHeiJ")))
+        if(_wcsicmp(name,family.c_str()) && !(family==L"汉仪中黑简"&&!_wcsicmp(name,L"HYZhongHeiJ"))
+            && !(family==L"幼圆"&&!_wcsicmp(name,L"YouYuan")))
             throw runtime_error("未找到指定字体，已阻止字体替换");
         GLYPHMETRICS gm={};
         if(GetGlyphOutlineW(dc,'A',GGO_METRICS|GGO_UNHINTED,&gm,0,nullptr,&mat)==GDI_ERROR || gm.gmptGlyphOrigin.y<=0)

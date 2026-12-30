@@ -16,7 +16,7 @@ public class RailAll
             db.ReadDwgFile(PathOf(name),FileOpenMode.OpenForReadAndAllShare,true,"");db.CloseInput(true);
             Run(db,d=>{
                 var vp=d.Get<ViewportTableRecord>(d.Get<ViewportTable>(db.ViewportTableId)["*Active"]);
-                Drawing.Write(vp);vp.GridEnabled=false;vp.CenterPoint=new Point2d(16000,-16400);vp.Width=74000;vp.Height=40500;
+                Drawing.Write(vp);vp.GridEnabled=false;vp.CenterPoint=new Point2d(38200,-46500);vp.Width=180000;vp.Height=99700;
             });
             db.SaveAs(PathOf(name+"-view"),DwgVersion.AC1032);
         }
@@ -42,6 +42,12 @@ public class RailAll
         }
         Check(enabled==(count>0),"mask "+br.Handle+" "+count);
         if(count==0)return;
+        var sign=d.Load(br.ObjectId,false);
+        if(sign.Kind>=27){
+            var m=masks.Single();
+            Check(Math.Abs(m.MaxPoint.X-m.MinPoint.X-sign.Size[0])<.2&&Math.Abs(m.MaxPoint.Y-m.MinPoint.Y-sign.Size[1])<.2,"mask size "+br.Handle);
+            return;
+        }
         var bounds=frames[0];foreach(var e in frames.Skip(1))bounds.AddExtents(e);
         var total=masks[0];foreach(var e in masks.Skip(1))total.AddExtents(e);
         Check(total.MinPoint.DistanceTo(bounds.MinPoint)<.15&&total.MaxPoint.DistanceTo(bounds.MaxPoint)<.15,"mask extent "+br.Handle+" "+total+" vs "+bounds);
@@ -51,7 +57,7 @@ public class RailAll
         using(var tr=db.TransactionManager.StartTransaction()){
             var d=new Drawing(db,tr);
             var ids=d.All().ToList();
-            Check(ids.Count==74,"instances "+ids.Count);
+            Check(ids.Count==243,"instances "+ids.Count);
             foreach(var id in ids){
                 var br=d.Get<BlockReference>(id);
                 var s=d.Load(id,false);Drawing.Write(br);
@@ -71,7 +77,7 @@ public class RailAll
                     }
                     Check(hasL==s.Indices.Any(i=>s.Page(i)==page&&s.Map[i][0].EndsWith("L"))&&hasR==s.Indices.Any(i=>s.Page(i)==page&&s.Map[i][0].EndsWith("R")),"grip side");
                 }
-                foreach(int i in s.Dims.Where(i=>i<4))s.Size[i]*=i%2==0?.68:.84;
+                if(!s.Fixed)foreach(int i in s.Dims.Where(i=>i<4))s.Size[i]*=i%2==0?.68:.84;
                 s.Parameters(br,true);
                 var read=d.Load(id,false);
                 Check(s.Dims.All(i=>Math.Abs(read.Size[i]-s.Size[i])<.01),"size "+string.Join(",",read.Size));
@@ -82,7 +88,20 @@ public class RailAll
             }
             tr.Abort();
         }
-        Log("PASS 74");
+        Log("PASS 243");
+    }
+    // Rebuild only the uncoloured sample after an ink-only change.
+    [CommandMethod("XYDINKTEST")]
+    public static void InkTest(){
+        var db=Ap.DocumentManager.MdiActiveDocument.Database;
+        File.WriteAllText(Path.Combine(Dir,"all.txt"),"Ink test\n");
+        try{
+            Run(db,d=>Check(d.PlaceLibrary(Point3d.Origin)==243,"instance count"));
+            db.UpdateExt(true);
+            Delivery.Copy(db,PathOf("lib"),false);
+            SetOpeningView("lib");
+            CheckLib(db);
+        }catch(System.Exception ex){Log(ex.ToString());}
     }
     [CommandMethod("XYDALLTEST")]
     public static void Test(){

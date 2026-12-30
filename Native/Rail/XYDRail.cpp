@@ -43,7 +43,7 @@ string num(double d) {
 string xy(double x,double y){return " 10\n"+num(x)+"\n 20\n"+num(y)+"\n";}
 struct Rect { double x,y,w,h,designW,designH; };
 struct Label {
-    string key,tag,value,face;
+    string key,tag,value,face,original;
     int index;
     Ink ink;
     bool en;
@@ -88,7 +88,9 @@ struct Group {
             c={-62.32,-32.14,931.74,321.93,5627,1944};e={-62.31,-289.82,351.57,160.97,3237,1480};
         }
         auto& a=lines.at(0);auto& b=lines.at(1);
+        if(!sidebar)e.x=c.x;
         a.place(c,sidebar&&rt);b.place(e,sidebar&&rt);
+        if(sidebar&&rt)a.x=b.x=min(a.x,b.x);
         right=max(a.x+a.width(),b.x+b.width());
         if(sidebar){left=rt?min(a.x,b.x):origin;if(rt)right=origin;}
         else dx=-(left+right)*.5;
@@ -99,6 +101,8 @@ struct Builder {
     unordered_map<string,string> slots;
     map<string,Group> groups;
     unordered_map<string,string> glyphs;
+    double wallRatio=1;
+    int wallColor=-1;
     // Chain linear stretch and distance actions to realize the minimum in vanilla AutoCAD.
     double fit(string key,double w,double h,double limit,double fixed=0,double edge=0,bool half=false) {
         double k=h/limit,d=((w-fixed)*k-h)*.5,r=hypot(d,.003),t=h+d-r;
@@ -120,9 +124,9 @@ struct Builder {
             placeWord(l,f,x,y,screen?-1:16777215);
         }
     }
-    void placeWord(const Label& l,double f,double x,double y,int color){
+    void placeWord(const Label& l,double f,double x,double y,int color,bool composed=false){
             auto n=to_string(l.index);
-            bool curve=(mask&(1LL<<l.index))!=0;
+            bool curve=composed||(mask&(1LL<<l.index))!=0;
             string s=color<0?" 62\n1\n":(tint&1)?"420\n"+to_string(color)+"\n":" 62\n0\n";
             double h=l.h*f;
             slots["type"+n]=curve?"INSERT":"ATTDEF";
@@ -137,7 +141,7 @@ struct Builder {
                    "\n  7\n铁路标识"+(l.en?"英文":"中文")+"\n100\nAcDbAttributeDefinition\n280\n0\n  3\n"+l.tag+
                    "\n  2\n"+l.tag+"\n 70\n8\n280\n1\n";
             } else {
-                auto it=glyphs.emplace(l.face+":"+num(l.wf)+":"+l.value,slots["child"+n]);
+                auto it=glyphs.emplace((composed?n:"")+l.face+":"+num(l.wf)+":"+l.value,slots["child"+n]);
                 s+="100\nAcDbBlockReference\n  2\n"+it.first->second+"\n"+xy(x,y)+" 30\n0\n 41\n"+num(h)+"\n 42\n"+num(h)+"\n 43\n"+num(h)+"\n";
                 if(it.second) {
                     slots["entity"+n]="HATCH";
@@ -188,7 +192,7 @@ struct Builder {
             istringstream row(line);
             Label l={};string role;
             getline(row,l.key,'|');getline(row,l.tag,'|');getline(row,role,'|');
-            l.index=i++;l.en=role.back()=='1';
+            getline(row,l.original);l.index=i++;l.en=role.back()=='1';
             wstring w;
             if(!getline(values,w))throw runtime_error("缺少文字");
             wstring face=l.en?en:cn;
@@ -200,6 +204,17 @@ struct Builder {
             if(l.ink.rings.empty()&&l.tag.find("编号")==string::npos&&l.tag.find("括号")==string::npos) throw runtime_error("标识文字不能为空");
             groups[l.key].lines.push_back(move(l));
         }
+        double radius=16;
+        wstring options;
+        if(getline(values,options)){
+            wistringstream fields(options);fields.imbue(locale::classic());
+            if(!(fields>>radius>>wallColor>>wallRatio))throw runtime_error("标识附加参数错误");
+        }
+        for(int sign:{-1,1}){
+            slots["rw"+to_string(sign)]=num(sign*(300-radius));
+            slots["rh"+to_string(sign)]=num(sign*(100-radius));
+        }
+        for(int c:{0xfff100,0x00a1e9})slots["bg"+to_string(c)]=to_string(wallColor<0?c:wallColor);
         if(kind>=3)layoutAll();else for(int n=1;n<=(kind==0?8:kind==1?4:6);n++)state(n);
         auto src=resource(10+kind*6+tint);
         ofstream file(filesystem::path(path),ios::out);
