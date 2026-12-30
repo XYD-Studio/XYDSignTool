@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -167,23 +168,25 @@ namespace XYDSignTool.CdrImport
         private LabelData ReadLabel(dynamic shape,Artwork result)
         {
             LabelData label=null;
+            int alignment=0;
             if(queryLabels)
             {
                 // Evaluate a constant expression inside Corel. No input text is executed.
                 // Run content comes last so embedded punctuation cannot shift the fields.
                 const string query="'' + @com.text.story.size + '|XYD|' + @com.rotationangle + '|XYD|' + "+
                     "@com.text.story.bold + '|XYD|' + @com.text.story.italic + '|XYD|' + @com.text.type + "+
-                    "'|XYD|' + @com.text.story.font + '|XYD|' + @com.text.story.text";
+                    "'|XYD|' + @com.text.story.alignment + '|XYD|' + @com.text.story.font + '|XYD|' + @com.text.story.text";
                 try
                 {
                     string raw=shape.Evaluate(query);
-                    var fields=raw.Split(new[]{"|XYD|"},7,StringSplitOptions.None);
-                    if(fields.Length==7)
+                    var fields=raw.Split(new[]{"|XYD|"},8,StringSplitOptions.None);
+                    if(fields.Length==8)
                     {
                         double Numeric(string field)=>double.Parse(field.Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture);
+                        alignment=int.Parse(fields[5],System.Globalization.CultureInfo.InvariantCulture);
                         label=new LabelData { Height=Numeric(fields[0])*25.4/72,Angle=Numeric(fields[1])*Math.PI/180,
                             Bold=bool.Parse(fields[2]),Italic=bool.Parse(fields[3]),Paragraph=fields[4]=="1",
-                            Font=fields[5],Value=fields[6] };
+                            Font=fields[6],Value=fields[7] };
                     }
                 }
                 catch(Exception ex) when(ex is COMException || ex is FormatException || ex is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
@@ -194,11 +197,76 @@ namespace XYDSignTool.CdrImport
                 dynamic text=shape.Text,story=text.Story;
                 label=new LabelData { Value=story.Text,Font=story.Font,Height=(double)story.Size*25.4/72,
                     Bold=story.Bold,Italic=story.Italic,Angle=(double)shape.RotationAngle*Math.PI/180,Paragraph=text.Type==1 };
+                try { alignment=(int)story.Alignment; }
+                catch(Exception ex) when (OptionalTextProperty(ex)) { result.Warn("文字对齐信息不可用，按左对齐处理"); }
             }
-            label.Value=(label.Value??"").Replace("\r\n","\n").Replace('\r','\n').Replace('\v','\n').TrimEnd('\n');
-            label.Paragraph|=label.Value.Contains("\n");
+            label.Value=(label.Value??"").Replace("\r\n","\n").Replace('\r','\n').TrimEnd('\n','\v');
+            ReadAlignment(shape,label,alignment,result);
+            label.Value=label.Value.Replace('\v','\n');
+            label.Paragraph|=label.Value.Contains("\n") || label.NeedsParagraphCodes;
             if(string.IsNullOrWhiteSpace(label.Font)){label.Font="宋体";result.Warn("混合字体需复核");}
             return label;
+        }
+
+        private void ReadAlignment(dynamic shape,LabelData label,int alignment,Artwork result)
+        {
+            // Artistic text has no paragraph frame. Keep its alignment in the
+            // single Evaluate call, including when reading hundreds of labels.
+            if (label.Paragraph)
+            {
+                try
+                {
+                    dynamic text=shape.Text,frame=text.Frame;
+                    int vertical=frame.VerticalAlignment;
+                    label.Vertical=vertical==1 ? LabelVertical.Middle : vertical==2 ? LabelVertical.Bottom : LabelVertical.Top;
+                    if(vertical==3) result.Warn("段落垂直分散对齐按顶部对齐处理");
+                    // Multicolumn can be true even for a frame with one column.
+                    if (frame.ColumnCount==1)
+                    {
+                        label.FrameCenter=new V(shape.CenterX,shape.CenterY);
+                        label.FrameLines=text.Story.Lines.Count;
+                        label.FrameWidth=frame.ColumnWidth[1];
+                    }
+                    else result.Warn("多栏段落按单栏处理");
+                }
+                catch(Exception ex) when (OptionalTextProperty(ex)) { result.Warn("段落框信息不完整，按字形定位"); }
+            }
+            if(alignment==6) // cdrMixedAlignment
+            {
+                try
+                {
+                    dynamic paragraphs=shape.Text.Story.Paragraphs;
+                    var lines=new List<LabelAlignment>();
+                    int index=0;
+                    foreach(string paragraph in label.Value.Split('\n'))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        var mode=Alignment((int)paragraphs[++index].Alignment);
+                        lines.Add(mode);
+                        foreach(char c in paragraph) if(c=='\v') lines.Add(mode);
+                    }
+                    label.LineAlignments=lines.ToArray();
+                    label.Alignment=lines[0];
+                }
+                catch(Exception ex) when (OptionalTextProperty(ex)) { result.Warn("混合段落对齐读取失败，按左对齐处理"); }
+            }
+            else label.Alignment=Alignment(alignment);
+        }
+
+        private static bool OptionalTextProperty(Exception ex) => ex is COMException ||
+            ex is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException;
+
+        private static LabelAlignment Alignment(int corel)
+        {
+            // VGCore cdrAlignment. cdrNoAlignment (0) lays out like cdrLeftAlignment (1).
+            switch(corel)
+            {
+                case 2: return LabelAlignment.Right;
+                case 3: return LabelAlignment.Center;
+                case 4: return LabelAlignment.Justify;
+                case 5: return LabelAlignment.Distribute;
+                default: return LabelAlignment.Left;
+            }
         }
 
         private static bool SameDocument(dynamic doc,string file) =>
@@ -276,6 +344,17 @@ namespace XYDSignTool.CdrImport
         }
 
         private static V Node(dynamic p) => new V(p.PositionX,p.PositionY);
+
+        // Mixed paragraphs can convert to a group of curves. Keep their outlines
+        // together so the ink, not the empty part of the frame, sets the text size.
+        private void TextOutlines(dynamic shape,List<Contour> paths)
+        {
+            cancel.ThrowIfCancellationRequested();
+            dynamic curve=shape.DisplayCurve;
+            if (curve!=null) paths.AddRange(Curves(curve));
+            else if (shape.Type==7)
+                foreach(dynamic child in shape.Shapes) TextOutlines(child,paths);
+        }
 
         private void ReadList(dynamic shapes,int group,bool top,int fillAlpha,int strokeAlpha)
         {
@@ -374,10 +453,17 @@ namespace XYDSignTool.CdrImport
                 {
                     dynamic shape=s.Duplicate(0d,0d);
                     shape.ConvertToCurves();
-                    curve=shape.DisplayCurve;
+                    if (type==6) TextOutlines(shape,item.Paths);
+                    else curve=shape.DisplayCurve;
                 }
-                item.Paths=Curves(curve);
+                if (curve!=null) item.Paths=Curves(curve);
                 item.Paths.RemoveAll(p=>p.Edges.Count==0);
+                if (item.Text?.FrameWidth>0 && item.Paths.Count>0)
+                {
+                    var ink=Box.Around(item.Paths.SelectMany(p=>p.Preview));
+                    var pad=new V(item.Width*.5,item.Width*.5);
+                    item.Bounds=new Box(ink.Min-pad,ink.Max+pad);
+                }
                 if (item.Paths.Count>0 || item.Text!=null) art.Items.Add(item);
                 else art.Warn("跳过无路径对象");
             }

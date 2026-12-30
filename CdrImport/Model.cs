@@ -8,6 +8,8 @@ namespace XYDSignTool.CdrImport
     internal enum FillMode { Edges, Color, Both }
     internal enum BlockMode { None, All, Groups }
     internal enum MaskMode { None, All, Groups, Contour }
+    internal enum LabelAlignment { Left, Center, Right, Justify, Distribute }
+    internal enum LabelVertical { Top, Middle, Bottom }
 
     internal sealed class Settings
     {
@@ -26,6 +28,14 @@ namespace XYDSignTool.CdrImport
         internal string Value, Font;
         internal double Height, Angle;
         internal bool Bold, Italic, Paragraph;
+        internal LabelAlignment Alignment;
+        internal LabelVertical Vertical = LabelVertical.Middle;
+        internal LabelAlignment[] LineAlignments;
+        internal V FrameCenter;
+        internal double FrameWidth;
+        internal int FrameLines;
+        internal bool NeedsParagraphCodes => LineAlignments!=null || Alignment==LabelAlignment.Justify ||
+            Alignment==LabelAlignment.Distribute;
     }
 
     internal sealed class Item

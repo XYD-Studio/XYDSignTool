@@ -1,5 +1,6 @@
 param(
     [switch] $Large,
+    [switch] $Alignment,
     [string] $AutoCadRoot='D:\Program Files\autodesk\AutoCAD 2024\AutoCAD 2024',
     [string] $Output='artifacts/cdr-import',
     [string] $Plugin='artifacts/cad-package/AutoCAD2021-2024/XYDSignTool.dll',
@@ -7,8 +8,9 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path $Output).Path
-if (!(Test-Path -LiteralPath "$root\parking.cdr")) {throw 'Place the parking sample copy in the output directory.'}
-& $Compiler /nologo /platform:x64 /target:library "/r:$AutoCadRoot\acdbmgd.dll" "/r:$AutoCadRoot\accoremgd.dll" "/r:$AutoCadRoot\acmgd.dll" "/r:$Plugin" "/out:$root\CdrImportTests.dll" "$PSScriptRoot\Host.cs"
+if ($Alignment -and $Large) {throw 'Choose one test at a time.'}
+if (!$Alignment -and !$Large -and !(Test-Path -LiteralPath "$root\parking.cdr")) {throw 'Place the parking sample copy in the output directory.'}
+& $Compiler /nologo /platform:x64 /target:library "/r:$AutoCadRoot\acdbmgd.dll" "/r:$AutoCadRoot\accoremgd.dll" "/r:$AutoCadRoot\acmgd.dll" "/r:$Plugin" "/out:$root\CdrImportTests.dll" "$PSScriptRoot\Host.cs" "$PSScriptRoot\Alignment.cs"
 if ($LASTEXITCODE) {throw 'Test build failed'}
 $trust=Join-Path $env:ProgramFiles 'Autodesk\ApplicationPlugins\XYDSignTool.bundle'
 $stage=[IO.Path]::GetFullPath((Join-Path $trust ('Verification_'+[Guid]::NewGuid().ToString('N'))))
@@ -17,7 +19,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 $old=$env:XYD_CDR_TEST
 try {
     $env:XYD_CDR_TEST=$root
-    $env:XYD_CDR_LOG=if ($Large) {'rail-results.txt'} else {'results.txt'}
+    $env:XYD_CDR_LOG=if ($Large) {'rail-results.txt'} elseif ($Alignment) {'alignment-results.txt'} else {'results.txt'}
     Copy-Item -LiteralPath $Plugin,"$root\CdrImportTests.dll" -Destination $stage
     Copy-Item -LiteralPath Blocks\XYD_TitleBlocks.dwg -Destination "$stage\input.dwg"
     $slash=$stage.Replace('\','/')
@@ -34,6 +36,7 @@ _N
 
 "@
     if($Large){ $scr=$scr -replace '(?s)XYD_CDR_CHECK.*?XYD_CDR_UNDO','XYD_CDR_LARGE' }
+    if($Alignment){ $scr=$scr -replace '(?s)XYD_CDR_CHECK.*?XYD_CDR_UNDO','XYD_CDR_ALIGNMENT' }
     [IO.File]::WriteAllText("$stage\run.scr",$scr,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText("$root\$env:XYD_CDR_LOG",'')
     $process=Start-Process -FilePath "$AutoCadRoot\accoreconsole.exe" -WorkingDirectory $stage -WindowStyle Hidden -PassThru -ArgumentList @('/i',('"' + $stage + '\input.dwg"'),'/s',('"' + $stage + '\run.scr"'),'/l','en-US') -RedirectStandardOutput "$root\console.txt" -RedirectStandardError "$root\errors.txt"

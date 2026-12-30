@@ -4,7 +4,9 @@ XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于铁�
 
 **铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
 
-当前发布版 **[V2.3.1](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.3.1)**，程序集版本为 2.3.1.0。[CDR 导入与实测](Docs/CDR导入与实测.md) · [属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+当前发布版 **[V2.3.2](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.3.2)**，程序集版本为 2.3.2.0。[CDR 导入与实测](Docs/CDR导入与实测.md) · [属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+
+V2.3.2 修复了可编辑文字的对齐问题。导入 CDR 时会保留左对齐、居中、右对齐及同一文本框内各段的对齐方式。旧图需要重新导入受影响的文字。
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -146,13 +148,13 @@ ZF-XQ-01~03
 以下命令生成四段托管 DLL、两个原生组件和统一安装包。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.3.1
+powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.3.2
 ```
 
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V2.3.1_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.3.2_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发

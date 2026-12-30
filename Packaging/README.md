@@ -8,7 +8,7 @@ The package uses root `Blocks/XYD_Blocks.dwg`, `Blocks/XYD_TitleBlocks.dwg` and
 payloads. Missing required resources fail packaging explicitly. Older ignored
 `Installer/Contents` and `bin` resources cannot overwrite these inputs.
 Signature libraries and user mapping profiles are never included in the package.
-The managed assembly version is `2.3.1.0`. The installer version is `2.3.1`.
+The managed assembly version is `2.3.2.0`. The installer version is `2.3.2`.
 
 ## Build
 
@@ -32,7 +32,7 @@ Rail layouts are compiled into `XYDRail.dll` from the tracked resource `Native/R
 The final installer is written to:
 
 ```text
-Installer\Output\XYD_Toolkit_V2.3.1_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.3.2_AutoCAD2018-2026_Setup.exe
 ```
 
 ## SDK Inputs

@@ -11,7 +11,7 @@ using Autodesk.AutoCAD.Runtime;
 using XYDSignTool.CdrImport;
 using Exception=System.Exception;
 
-public class CdrTests
+public partial class CdrTests
 {
     static string FileIn(string name) => Path.Combine(Environment.GetEnvironmentVariable("XYD_CDR_TEST"),name);
     static void Log(string s) => File.AppendAllText(FileIn(Environment.GetEnvironmentVariable("XYD_CDR_LOG")??"results.txt"),s+Environment.NewLine);
@@ -58,6 +58,8 @@ public class CdrTests
                     Check(hatches.Any(h=>h.NumberOfLoops==2 && Math.Abs(h.Area-211)<4),name+" ring area and hole");
                     Check(hatches.Any(h=>h.Transparency.IsByAlpha && h.Transparency.Alpha==20),name+" alpha");
                     Check(entities.OfType<DBText>().Any(t=>t.TextString=="停车场") && entities.OfType<MText>().Any(),name+" editable text");
+                    Check(entities.OfType<MText>().Count(t=>t.Attachment==AttachmentPoint.MiddleLeft)==2,
+                        name+" both unaligned CDR notes start at the left");
                     Check(entities.OfType<DBText>().Where(t=>t.TextString.Any(ch=>ch>255)).All(t=>
                         !string.IsNullOrWhiteSpace(((TextStyleTableRecord)tr.GetObject(t.TextStyleId,OpenMode.ForRead)).FileName)),name+" Chinese font files bound");
                     Check(lines.Any(p=>Math.Abs(p.GetStartWidthAt(0)-.2)<.001),name+" line width");
@@ -74,6 +76,10 @@ public class CdrTests
                 {
                     Check(entities.OfType<DBText>().Count()+entities.OfType<MText>().Count()==438,"all railway labels editable after reopen");
                     Check(entities.OfType<DBText>().Any(t=>t.TextString.Contains("出站口")) && entities.OfType<DBText>().Any(t=>t.TextString.Contains("XYD-")),"Chinese and named template captions");
+                    Check(entities.OfType<MText>().Any(t=>t.Text.Contains("禁止攀爬") && t.Attachment==AttachmentPoint.MiddleCenter),
+                        "railway centered bilingual caption");
+                    Check(entities.OfType<MText>().Any(t=>t.Text.Contains("商务座候车区") && t.Attachment==AttachmentPoint.MiddleLeft &&
+                        Math.Abs(Math.Sin(t.Rotation)+1)<1e-6),"railway rotated left-aligned caption");
                     Check(hatches.Count>2000 && !entities.OfType<RasterImage>().Any(),"native railway geometry");
                     Check(lines.Count(l=>l.Linetype.StartsWith("XYD_CDR_DASH"))==59,"59 dashed borders as native linetypes");
                 }
@@ -136,6 +142,8 @@ public class CdrTests
             }).Read(FileIn("railway.cdr"),1);
             Log("railway read "+timer.Elapsed+" objects "+page.Items.Count+" "+page.Report);
             Check(page.Fast && page.Items.Count(i=>i.Text!=null)==438,"fast page and text count");
+            Check(page.Items.Count(i=>i.Text?.Alignment==LabelAlignment.Left)==424 &&
+                page.Items.Count(i=>i.Text?.Alignment==LabelAlignment.Center)==14,"railway CDR alignment counts");
             var sample=page.Items.Where(i=>i.Hit(new Box(new V(450,1620),new V(540,1645)),false)).ToList();
             Log("window objects "+sample.Count);
             Check(sample.Count>1 && sample.Count<page.Items.Count,"railway partial selection");

@@ -1,5 +1,11 @@
 # CDR 导入验证
 
+### V2.3.2 可编辑文字对齐
+
+- 在仓库根目录运行 `pwsh -NoProfile -File Tests/CdrImport/Run.ps1 -Alignment`。测试通过 CorelDRAW 创建独立的 `alignment-*.cdr` 样稿，导入并保存为 `alignment.dwg`，关闭再打开后检查 TEXT 的对齐属性、位置、改字后的基点、旋转的多行美术字和段落框。检查同一 MTEXT 中各行的实际起点及两端、分散对齐格式。日志为 `alignment-results.txt`。
+- 常规停车场测试检查两处未指定对齐的说明文字均为左对齐。大页测试检查 438 个文字中 424 个左对齐、14 个居中，另核对旋转文字“商务座候车区”和居中双语标识“禁止攀爬”。
+- 运行 `pwsh -NoProfile -File Tests/CdrImport/Plot.ps1 -Drawing alignment -Name alignment232` 打印对照。三个短行应分别靠左、居中、靠右，右侧美术字旋转 27 度。混合段落的三行分别左、中、右对齐，字号与其他段落一致。
+
 ### V2.3.1 整页读取与打印
 
 - 将铁路标准模板 20261225 的副本放到 `artifacts/cdr-import/railway.cdr`，运行 `pwsh -NoProfile -File Tests/CdrImport/Run.ps1 -Large`。检查 438 个原生文字和 59 个虚线边框、框选结果及整页写入。输出 railway-output.dwg。

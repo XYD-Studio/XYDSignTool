@@ -247,17 +247,44 @@ namespace XYDSignTool.CdrImport
             return styles[key]=style.ObjectId;
         }
 
+        private static readonly AttachmentPoint[] Attachments={
+            AttachmentPoint.TopLeft, AttachmentPoint.TopCenter, AttachmentPoint.TopRight,
+            AttachmentPoint.MiddleLeft, AttachmentPoint.MiddleCenter, AttachmentPoint.MiddleRight,
+            AttachmentPoint.BottomLeft, AttachmentPoint.BottomCenter, AttachmentPoint.BottomRight
+        };
+
+        private static string ParagraphCode(LabelAlignment mode)
+        {
+            switch(mode)
+            {
+                case LabelAlignment.Center: return @"\pxqc;";
+                case LabelAlignment.Right: return @"\pxqr;";
+                case LabelAlignment.Justify: return @"\pxqj;";
+                case LabelAlignment.Distribute: return @"\pxqd;";
+                default: return @"\pxql;";
+            }
+        }
+
         private void WriteText(Item item)
         {
             var label=item.Text;
             var color=item.Fill.IsEmpty?item.Stroke:item.Fill;
-            var center=XYZ(item.Bounds.Anchor(4));
             double angle=label.Angle;
-            // Measure unrotated glyph outlines, including non-uniformly stretched titles.
-            var vertices=item.Paths.SelectMany(p=>p.Preview).Select(p=>
-                new V(p.X*Math.Cos(angle)+p.Y*Math.Sin(angle),p.Y*Math.Cos(angle)-p.X*Math.Sin(angle))).ToList();
-            Box local=vertices.Count==0 ? item.Bounds : Box.Around(vertices);
+            // The left/right edge of rotated text is measured along its baseline,
+            // not along the page axes. A paragraph's frame may exceed its visible ink.
+            var axis=new V(Math.Cos(angle),Math.Sin(angle));
+            IEnumerable<V> points=item.Paths.Count==0 ? item.Bounds.Corners : item.Paths.SelectMany(p=>p.Preview);
+            Box local=Box.Around(points.Select(p=>new V(p.Dot(axis),p.Dot(axis.Left))));
+            int column=label.Alignment==LabelAlignment.Right ? 2 : label.Alignment==LabelAlignment.Center ? 1 : 0;
+            int anchor=3*(int)label.Vertical+column;
+            V pin=local.Anchor(anchor);
+            if (label.FrameWidth>0)
+                pin=new V(label.FrameCenter.Dot(axis)+(column-1)*label.FrameWidth*.5,pin.Y);
+            Point3d target=XYZ(axis*pin.X+axis.Left*pin.Y);
             double width=local.W*opt.Scale, height=local.H*opt.Scale;
+            // Without glyph outlines the only available dimensions belong to the
+            // frame. Keep the original type size instead of filling the frame.
+            if (label.FrameWidth>0 && item.Paths.Count==0) width=height=0;
             double size=Math.Max(.0001,label.Height*opt.Scale);
             if (label.Paragraph || label.Value.Length>255 || label.Value.Contains("%%"))
             {
@@ -265,19 +292,33 @@ namespace XYDSignTool.CdrImport
                 {
                     Append(text,color);
                     text.TextStyleId=Style(label);
-                    text.Attachment=AttachmentPoint.MiddleCenter;
-                    text.Location=center;
+                    text.Attachment=Attachments[anchor];
                     text.Width=0;
                     text.TextHeight=size;
-                    string content=label.Value.Replace(@"\",@"\\").Replace("{",@"\{").Replace("}",@"\}").Replace("\n",@"\P");
-                    text.Contents=content;
+                    var lines=label.Value.Replace(@"\",@"\\").Replace("{",@"\{").Replace("}",@"\}").Split('\n');
+                    bool wrap=label.FrameLines>lines.Length;
+                    bool formatted=label.NeedsParagraphCodes;
+                    // Measure before applying paragraph codes. CAD uses a zero-width
+                    // reference for explicit right/center paragraph overrides at Width=0.
+                    text.Contents=wrap ? string.Join(@"\P",Enumerable.Repeat("M",label.FrameLines)) : string.Join(@"\P",lines);
                     if (text.ActualHeight>1e-8 && height>0) text.TextHeight*=height/text.ActualHeight;
-                    if (text.ActualWidth>1e-8 && width>0)
+                    double natural=text.ActualWidth;
+                    if (formatted)
+                        for(int i=0;i<lines.Length;i++)
+                            lines[i]=ParagraphCode(label.LineAlignments?[i]??label.Alignment)+lines[i];
+                    string content=string.Join(@"\P",lines);
+                    // Mixed and justified paragraphs can span the whole frame even
+                    // when every line is short. Stretching them would destroy the gaps.
+                    if (!wrap && (!formatted || label.FrameWidth==0) && natural>1e-8 && width>0)
                     {
-                        string factor=Math.Max(.1,Math.Min(10,width/text.ActualWidth)).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture);
-                        text.Contents=@"{\W"+factor+";"+content+"}";
+                        string factor=Math.Max(.1,Math.Min(10,width/natural)).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture);
+                        content=@"{\W"+factor+";"+content+"}";
                     }
+                    if(label.FrameWidth>0) text.Width=label.FrameWidth*opt.Scale;
+                    else if(formatted && width>0) text.Width=width*1.00001;
+                    text.Contents=content;
                     text.Rotation=angle;
+                    text.Location=target;
                     Place(text);
                 }
             }
@@ -296,10 +337,17 @@ namespace XYDSignTool.CdrImport
                     extent=text.GeometricExtents;
                     span=extent.MaxPoint-extent.MinPoint;
                     if (span.X>1e-8 && width>0) text.WidthFactor=Math.Max(.01,Math.Min(100,width/span.X));
+                    if (column!=0)
+                    {
+                        text.HorizontalMode=column==1 ? TextHorizontalMode.TextCenter : TextHorizontalMode.TextRight;
+                        text.AlignmentPoint=Point3d.Origin;
+                        text.AdjustAlignment(db);
+                    }
                     extent=text.GeometricExtents;
-                    var mid=extent.MinPoint+(extent.MaxPoint-extent.MinPoint)*.5;
-                    text.TransformBy(Matrix3d.Displacement(center-mid));
-                    text.TransformBy(Matrix3d.Rotation(angle,Vector3d.ZAxis,center));
+                    span=extent.MaxPoint-extent.MinPoint;
+                    var reference=extent.MinPoint+new Vector3d(span.X*column*.5,span.Y*.5,0);
+                    text.TransformBy(Matrix3d.Displacement(target-reference));
+                    text.TransformBy(Matrix3d.Rotation(angle,Vector3d.ZAxis,target));
                     Place(text);
                 }
             }
