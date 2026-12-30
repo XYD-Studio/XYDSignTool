@@ -38,6 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="CdrImport\*.cs" />
     <Compile Include="Rail\*.cs" />
     <EmbeddedResource Include="Rail\CoachStates.bin" LogicalName="XYDSignTool.Rail.CoachStates" />
     <Compile Include="BatchTools\*.cs" />

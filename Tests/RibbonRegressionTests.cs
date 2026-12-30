@@ -96,6 +96,10 @@ namespace XYDSignTool.Tests
                 Check((string)curveCommands.Single(item => item.Text == "PL 转填充").CommandParameter == "XYD_PL2HATCH " &&
                     (string)curveCommands.Single(item => item.Text == "CDR 简化").CommandParameter == "XYD_CDRSIMPLIFY ", "new tool commands are bound");
                 log.AppendLine("PASS V1.7 Ribbon commands and icons");
+                var import = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                    .Single(item => item.Text == "导入 CDR");
+                Check((string)import.CommandParameter == "XYD_CDRIMPORT " && import.Image != null, "CDR import button");
+                log.AppendLine("PASS CDR import command and icon");
                 var color = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Single(item => item.Text == "批量改色");
                 Check((string)color.CommandParameter == "XYD_SETCOLOR " && color.Size == RibbonItemSize.Standard &&

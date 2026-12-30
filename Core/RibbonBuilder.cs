@@ -280,7 +280,9 @@ namespace XYDSignTool
                 CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"),
                 CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"),
                 CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
-            AddCompactColumn(panelStat, CreateButton("解锁块图层", "XYD_UNLOCKBLOCKLAYERS ", "unlock"));
+            AddCompactColumn(panelStat,
+                CreateButton("导入 CDR", "XYD_CDRIMPORT ", "cdrimport"),
+                CreateButton("解锁块图层", "XYD_UNLOCKBLOCKLAYERS ", "unlock"));
 
             RibbonPanelSource panelImage = CreatePanel(tab, "图片工具");
             AddCompactColumn(panelImage, CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
@@ -397,6 +399,7 @@ namespace XYDSignTool
                 case "XYD_TITLEBLOCK_EDIT": return "跨图纸编辑勾选的图框、版本记录、手签和会签日期。";
                 case "XYD_LINE2PL": return "曲线转 PL 或合并已有 PL；命令行 D 切换保留数据、Z 切换统一高程、F 设置拟合误差。默认不保留数据、顶点统一 Z=0，支持端点容差及多组合并。";
                 case "XYD_PL2HATCH": return "按 PL 的等宽或变宽几何生成实心填充，默认仅填充。按 B 同时生成边线。";
+                case "XYD_CDRIMPORT": return "从本机 CorelDRAW 读取整页或框选的图形。可设置原色填充、遮罩、成块、文字、尺寸和插入基点。";
                 case "XYD_CDRSIMPLIFY": return "一键减少导入曲线捕捉点，支持密集 PL、同属性连续短线和平面样条。默认偏差 0.01，框选时按 T 可调整。";
                 case "XYD_PLBREAK": return "无缝打断 PL：默认一点分两段，M 切换多点，两点分三段；保留全部线段、圆弧、宽度及高程，回车确认多点，Esc 取消。";
                 case "XYD_MSCALE": return "各对象绕自身中心缩放。支持倍率、百分比及指定宽高，可锁定宽高比，支持一次撤销。";

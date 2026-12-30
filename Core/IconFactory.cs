@@ -76,6 +76,11 @@ namespace XYDSignTool
                     case "linelen": DrawLineLengthIcon(dc); break;
                     case "plbreak": DrawPolylineBreakIcon(dc); break;
                     case "plfill": DrawPolylineFillIcon(dc); break;
+                    case "cdrimport":
+                        DrawPage(dc, 5, 5, 17, 22, true);
+                        dc.DrawEllipse(null, PenOf(Green, 1.8), P(13, 14), 4, 4);
+                        DrawArrow(dc, P(27, 22), P(15, 22), Cyan, 2.2);
+                        break;
                     case "cdrsimplify": DrawCurveSimplifyIcon(dc); break;
                     case "findtext": DrawFindTextIcon(dc); break;
                     case "replacetext": DrawReplaceTextIcon(dc); break;

@@ -2,9 +2,9 @@
 
 XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于铁路标识编辑、标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
 
-**V2.2.0 铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
+**铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
 
-当前发布版 **[V2.2.0-r2](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.2.0-r2)**，程序集版本为 2.2.0.0。[属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+当前发布版 **[V2.3.1](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.3.1)**，程序集版本为 2.3.1.0。[CDR 导入与实测](Docs/CDR导入与实测.md) · [属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -14,13 +14,13 @@ GitHub 仓库地址：<https://github.com/XYD-Studio/XYDSignTool>
 
 ## 功能概览
 
-- 铁路标识支持 26 种动态图块、74 个状态，可独立调整配色与底层遮罩、改字重排、转曲，并可通过天正导出动态或最终普通块。此模块独立于标识系统算量。
+- 铁路标识支持 59 种动态图块、243 个状态，可独立调整配色与底层遮罩、改字重排、转曲，并可通过天正导出动态或最终普通块。此模块独立于标识系统算量。
 
 - 图库中心：插入标识块、标准图框和自定义 DWG 图库中的命名图块，可按图库设置需要显示的图块。
 - 自定义图框识别：适配用户公司已有属性块图框，可配置块名前缀和图名、图号、比例、图幅字段映射。
 - 标识系统算量：识别图库中心标识图块，生成数量表、Excel、JSON 和概算清单，并可双向编辑标识的用电量、备注等全部业务属性。
 - 出图与目录：识别模型空间和布局空间图框，批量导出 PDF，管理并双向回写图框目录属性。
-- 统计与测量：图块计数、动态块长度统计、规格统计、曲线转 PL、PL 打断、PL 转填充、CDR 曲线简化、线段总长、批量查字段、批量文本替换、查找相同、自动排号、批量旋转、批量缩放和批量改色。
+- 统计与测量：图块计数、动态块长度统计、规格统计、曲线转 PL、PL 打断、PL 转填充、导入 CDR、CDR 曲线简化、线段总长、批量查字段、批量文本替换、查找相同、自动排号、批量旋转、批量缩放和批量改色。
 - 图片工具：批量将图片嵌入 DWG，按需设置宽高、间距及排列行列数。
 - 帮助页面：内置插件说明、使用教程、定制开发联系方式和版权声明。
 
@@ -146,13 +146,13 @@ ZF-XQ-01~03
 以下命令生成四段托管 DLL、两个原生组件和统一安装包。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.2.0-Frame-HandleFix
+powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.3.1
 ```
 
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V2.2.0-Frame-HandleFix_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.3.1_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发
