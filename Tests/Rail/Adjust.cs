@@ -135,7 +135,7 @@ public class RailAdjust
             Check(guide.Indices.All(i=>!guide.Map[i][1].EndsWith("编号")||guide.Text[i]==(guide.Map[i][1].Contains("左")?"10":"1")),"independent sides");
             d.Place(guide,d.Prepare(new[]{guide})[guide.Key],new Point3d(90000,0,0),db.CurrentSpaceId);
             var solo=new Sign(58);solo.Edit(1,"15",false);
-            Check(solo.Pages.Length==5&&solo.Text.Count(t=>t=="15")==5,"five numbers");
+            Check(solo.Pages.Length==2&&solo.Text.Count(t=>t=="15")==2,"two number orders");
             d.Place(solo,d.Prepare(new[]{solo})[solo.Key],new Point3d(90000,-2000,0),db.CurrentSpaceId);
             foreach(var s in guides)s.Tint=true;
             d.Replace(guides);

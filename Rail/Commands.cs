@@ -57,22 +57,27 @@ namespace XYDSignTool.Rail
             if(set.Status!=PromptStatus.OK)throw new OperationCanceledException();
             return set.Value.GetObjectIds();
         }
-        static Sign One(Drawing d)
+        static Sign One(Drawing d,bool ordinary=false)
         {
             var opt=new PromptEntityOptions("\n选择铁路标识");
             opt.SetRejectMessage("\n请选择铁路标识图块");opt.AddAllowedClass(typeof(BlockReference),false);
             var result=Doc.Editor.GetEntity(opt);
             if(result.Status!=PromptStatus.OK)throw new OperationCanceledException();
-            return d.Load(result.ObjectId)??throw new InvalidOperationException("该块不属于铁路模块");
+            var br=d.Get<BlockReference>(result.ObjectId);
+            return (ordinary&&!br.IsDynamicBlock?Recovery.Read(d.Tr,br):d.Load(result.ObjectId))??
+                throw new InvalidOperationException("该块不含可恢复的铁路标识数据。");
         }
         [CommandMethod("XYD_RAIL_INSERT")]
         public void Insert()=>Change(d=>{
-            int k=RailDialog.ChooseSign();
+            var lib=ReadLibrary();
+            int k=RailDialog.ChooseSign(lib);
             if(k<0)return;
-            var s=new Sign(k);d.CurrentFonts(s);
+            var template=k<Sign.Names.Length?lib.Templates.FirstOrDefault(t=>t.Base==k):lib.Templates[k-Sign.Names.Length];
+            var s=template==null?new Sign(k):new Sign(template.Snapshot());
+            d.CurrentFonts(s);
             int[] rows=null;double gap=40;
             if(s.Mode=="coach"&&!RailDialog.Coaches(s,out rows,out gap))return;
-            if(rows==null&&!RailDialog.Edit(s,true))return;
+            if(rows==null&&!RailDialog.Edit(s,true,d))return;
             var pt=Doc.Editor.GetPoint("\n指定标识中心点");
             if(pt.Status!=PromptStatus.OK)return;
             if(rows!=null){
@@ -82,19 +87,73 @@ namespace XYDSignTool.Rail
             var id=d.Prepare(new[]{s})[s.Key];
             d.Place(s,id,pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),d.Db.CurrentSpaceId);
         });
+        static StudioLibrary ReadLibrary(){
+            try{return StudioLibrary.Open();}
+            catch(System.Exception ex){Say("独立图库未能加载。"+ex.Message);return new StudioLibrary();}
+        }
+        [CommandMethod("XYD_RAIL_MAKE",CommandFlags.NoBlockEditor)]
+        public void MakeLibrary()=>Execute(()=>{
+            using(var f=new IntakeWindow(StudioLibrary.Open()))
+                if(Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f)==DialogResult.OK)Say("已保存。使用「插入标识」选择标识与状态。");
+        });
+        [CommandMethod("XYD_RAIL_FREE",CommandFlags.NoBlockEditor)]
+        public void Free()=>Change(d=>{
+            var lib=ReadLibrary();Plate p=null;int kind=-1;string source=null;
+            while(true){
+                using(var f=new FreeEditor(lib,p,kind,source)){
+                    var result=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
+                    if(f.CopyRequested){
+                        p=f.Draft;
+                        try{
+                            var existing=One(d,true);int side=0;
+                            if(existing.Screen){
+                                int choice=RailDialog.Choose("仅复制静态指引，原电子屏和夹点保持不变",new[]{"左侧静态牌","右侧静态牌"});
+                                if(choice<0)continue;
+                                side=choice==0?-1:1;
+                            }
+                            if(existing.CurrentPlate==null&&(existing.Mode=="split"||existing.Mode=="round")&&
+                               MessageBox.Show("自由编辑会把指引内容排入单一矩形牌面。原图分区和圆角保留在原标识上。继续复制？","复制指引",MessageBoxButtons.OKCancel)!=DialogResult.OK)continue;
+                            var copy=StudioCopy.Current(d,existing,true,side);
+                            if(p.Parts.Count>0&&MessageBox.Show("用所选标识替换编辑中的副本？","自由编辑",MessageBoxButtons.OKCancel)!=DialogResult.OK)continue;
+                            p=copy;kind=existing.Standalone||existing.Screen?-1:existing.Kind;source=existing.Custom?.Id;
+                        }catch(OperationCanceledException){}
+                        catch(System.Exception ex){MessageBox.Show(ex.Message,"复制图中标识");}
+                        continue;
+                    }
+                    if(result!=DialogResult.OK||f.Result==null)return;
+                    var pt=Doc.Editor.GetPoint("\n指定标识中心点");if(pt.Status!=PromptStatus.OK)return;
+                    var m=f.Result;d.CurrentFonts(m);var def=d.Prepare(new[]{m})[m.Key];
+                    d.Place(m,def,pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),d.Db.CurrentSpaceId);
+                    return;
+                }
+            }
+        });
         [CommandMethod("XYD_RAIL_LIBRARY")]
         public void Library()=>Change(d=>{
             var pt=Doc.Editor.GetPoint("\n指定全套标识左上第一块的中心点（八列排列）");
             if(pt.Status!=PromptStatus.OK)return;
             int n=d.PlaceLibrary(pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),Tick);
-            Say("已插入 "+Sign.Names.Length+" 种标识，共 "+n+" 个状态。");
+            Say("已插入 "+Sign.Names.Length+" 种标识，共 "+n+" 个示例。");
         });
         [CommandMethod("XYD_RAIL_EDIT")]
         public void Edit()=>Change(d=>{
-            var s=One(d);
-            if(!RailDialog.Edit(s,false))return;
+            var s=One(d,true);
+            if(!s.Ordinary&&!s.Previous&&!s.OldGuide){
+                var next=ReadLibrary().Templates.FirstOrDefault(t=>s.Custom==null?t.Base==s.Kind:t.Id==s.Custom.Id&&t.Version>s.Custom.Version);
+                if(next!=null){
+                    var lost=s.Fields.Where(p=>!next.Plates.Any(page=>page.Parts.Any(q=>q.Id==p.Id&&q.IsText)))
+                        .Select(p=>s.Pages[s.Page(s.Index(p))]+"  /  "+p.Label+"  "+s.Text[s.Index(p)]).ToList();
+                    if(MessageBox.Show("图库有新版「"+next.Name+"」，共 "+(next.Offset+next.Plates.Count)+" 个状态。"+
+                        (lost.Count>0?"\n升级后不再保留下列 "+lost.Count+" 个文字字段\n"+string.Join("\n",lost.Take(8))+(lost.Count>8?"\n…":""):"")+
+                        "\n仅升级所选标识？选否继续编辑原版本。","图稿更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                        s=s.Upgrade(next.Snapshot());
+                }
+            }
+            if(!RailDialog.Edit(s,false,d))return;
             var br=d.Get<BlockReference>(s.Id);
-            if(s.Legacy||s.Key!=Sign.Read(br).Key)d.Replace(new[]{s});
+            if(s.Ordinary||s.Legacy||s.Key!=Sign.Read(br).Key||
+               Sign.Metadata(d.Get<BlockTableRecord>(br.DynamicBlockTableRecord))!=s.Signature)
+                d.Replace(new[]{s});
             else {Drawing.Write(br);s.Parameters(br,true);s.Update(d.Tr,br);}
         });
         [CommandMethod("XYD_RAIL_REFRESH")]
@@ -131,7 +190,7 @@ namespace XYDSignTool.Rail
                     Tick();
                     var s=Sign.Read(d.Get<BlockReference>(id));
                     if(s==null||!s.Legacy&&(wipe?s.Wipe:s.Tint)==add)continue;
-                    s.Reconcile(d.Tr,d.Get<BlockReference>(id),out _);
+                    s=d.Load(id);
                     s.CorrectCaptions();
                     if(wipe)s.Wipe=add;else s.Tint=add;
                     list.Add(s);
@@ -161,15 +220,28 @@ namespace XYDSignTool.Rail
             foreach(var id in ids){
                 Tick();
                 var obj=d.Get<Entity>(id);
-                if(obj is BlockReference){
-                    var s=d.Load(id);if(s==null||s.Mask==s.Full)continue;
-                    long mask=s.Mask;
+                if(obj is BlockReference br){
+                    var s=br.IsDynamicBlock?d.Load(id):Recovery.Read(d.Tr,br);if(s==null||s.Mask==s.Full)continue;
+                    var mask=s.Mask;
                     if(!RailDialog.Curve(s))throw new OperationCanceledException();
                     if(mask!=s.Mask)list.Add(s);
                 }else{TextOutline.Convert(d,obj);texts++;}
             }
             d.Replace(list,Tick);
             Say("转曲完成，铁路标识 "+list.Count+" 个，普通文字 "+texts+" 个。");
+        });
+        [CommandMethod("XYD_RAIL_RESTORE",CommandFlags.UsePickSet)]
+        public void Restore()=>Change(d=>{
+            var list=new List<Sign>();
+            foreach(var id in Pick()){
+                Tick();
+                var br=d.Get<BlockReference>(id);
+                var s=br.IsDynamicBlock?d.Load(id):Recovery.Read(d.Tr,br);
+                if(s==null||!s.EditableSlots.Any(s.Outlined))continue;
+                s.Restore();list.Add(s);
+            }
+            d.Replace(list,Tick);
+            Say("已恢复 "+list.Count+" 个铁路标识的文字。仅支持带有原文的标识，固定图形保持原样。");
         });
         [CommandMethod("XYD_RAIL_OUT")]
         public void Export()=>Execute(()=>{
@@ -186,7 +258,7 @@ namespace XYDSignTool.Rail
 
         static Document source,temporary;
         static string scratch,exported;
-        static int expected;
+        static int expected,expectedRecords;
         static DateTime invoked;
         static bool started,finalState;
         [CommandMethod("XYD_RAIL_FINALT3",CommandFlags.Session)]
@@ -204,7 +276,7 @@ namespace XYDSignTool.Rail
             Directory.CreateDirectory(folder);
             scratch=Path.Combine(folder,Path.GetFileNameWithoutExtension(source.Name)+(freeze?"_标识最终状态.dwg":"_铁路标识转曲.dwg"));
             try{
-                using(source.LockDocument())expected=Delivery.Copy(source.Database,scratch,true,Tick,null,freeze);
+                using(source.LockDocument())expected=Delivery.Copy(source.Database,scratch,true,Tick,null,freeze,n=>expectedRecords=n);
                 temporary=Ap.DocumentManager.Open(scratch,false);
                 Ap.DocumentManager.MdiActiveDocument=temporary;
                 started=false;exported=null;invoked=DateTime.UtcNow;
@@ -258,7 +330,7 @@ namespace XYDSignTool.Rail
                 if(started&&File.Exists(exported)&&File.GetLastWriteTimeUtc(exported)>=invoked.AddSeconds(-2)&&
                    !string.Equals(exported,source.Name,StringComparison.OrdinalIgnoreCase)){
                     try{
-                        if(finalState)FinalState.Verify(exported,expected);else Delivery.Verify(exported,expected);
+                        if(finalState)FinalState.Verify(exported,expected,expectedRecords);else Delivery.Verify(exported,expected);
                         Say((finalState?"天正输出已核查普通块与转曲结果。":"天正输出已核查动态定义和状态数量。")+exported);
                         if(string.Equals(Path.GetDirectoryName(exported),folder,StringComparison.OrdinalIgnoreCase))
                             Say("文件位于临时目录，请及时移到交付目录。");

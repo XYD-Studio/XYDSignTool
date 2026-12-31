@@ -66,37 +66,45 @@ namespace XYDSignTool.Tests
                 Check(ribbon.ActiveTab == ribbon.Tabs[2] && ribbon.Tabs.Count == 3, "active XYD tab was lost on replacement");
                 Check(ribbon.Tabs[0] == cad && ribbon.Tabs[1] == tarch && cad.IsVisible && tarch.IsVisible, "other toolbars were hidden");
                 log.AppendLine("PASS explicit refresh activates XYD; automatic repair retains its selection");
-                var library = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "图库中心").Source;
-                var frames = library.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonSplitButton>()
+                var library = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "图库与导入").Source;
+                var columns = ribbon.Tabs[2].Panels.SelectMany(p => p.Source.Items.OfType<RibbonRowPanel>()).ToList();
+                var buttons = columns.SelectMany(c => c.Items.OfType<RibbonButton>()).ToList();
+                Check(ribbon.Tabs[2].Panels.Count == 6 && columns.Count == 18 && buttons.Count == 53 &&
+                    columns.All(c => c.Items.OfType<RibbonButton>().Count() <= 3), "compact ribbon layout");
+                Check(buttons.OfType<RibbonSplitButton>().Single(v=>v.Text=="标识属性表").Items.Count==5 &&
+                    (string)buttons.Single(v=>v.Text=="自由编辑").CommandParameter=="XYD_RAIL_FREE " &&
+                    (string)buttons.Single(v=>v.Text=="制作图库").CommandParameter=="XYD_RAIL_MAKE ", "studio entry points");
+                log.AppendLine("PASS six panels, 18 columns, 53 entries and railway commands");
+                var frames = ribbon.Tabs[2].Panels.Single(p=>p.Source.Title=="图框与出图").Source.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonSplitButton>()
                     .Single(item => item.Text == "标准图框");
                 Check(frames.Items.OfType<RibbonButton>().Select(item => item.Text)
                     .SequenceEqual(new[] { "A1 系列", "A2 系列", "A3 系列", "A0 系列", "封面系列", "A4 图框" }),
                     "standard frames are organized by family");
-                var batch = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "出图与目录").Source;
+                var batch = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "图框与出图").Source;
                 var frameButtons = batch.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().ToList();
                 Check((string)frameButtons.Single(b => b.Text == "制作属性图框").CommandParameter == "XYD_FRAME_CREATE " &&
                     (string)frameButtons.Single(b => b.Text == "图框编辑").CommandParameter == "XYD_TITLEBLOCK_EDIT ",
                     "frame creation and editing commands are bound");
                 log.AppendLine("PASS frame creation and editing Ribbon entries");
-                var signs = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "标识系统算量").Source;
+                var signs = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "清单算量").Source;
                 var signCommands = signs.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Select(item => ((string)item.CommandParameter).Trim()).ToList();
                 Check(signCommands.Count(command => command == "XYD_SIGN_CENTER") == 1 &&
                     !signCommands.Contains("XYD_EDIT"), "only the list center provides a Ribbon edit entry");
                 log.AppendLine("PASS sign center is the single Ribbon entry for editing signs");
-                var panel = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "统计与测量").Source;
+                var panel = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "绘图与文字").Source;
                 var button = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().Single(b => b.Text == "PL 打断");
                 Check(button.Size == RibbonItemSize.Standard && button.ShowText && button.ShowImage && (string)button.CommandParameter == "XYD_PLBREAK ", "break button lost compact layout or command");
                 Check(IconFactory.GetVectorIcon("plbreak") != null, "break icon missing");
                 log.AppendLine("PASS PL break compact icon / label / command is present");
-                var curveCommands = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                var curveCommands = buttons
                     .Where(item => item.Text == "PL 转填充" || item.Text == "CDR 简化").ToArray();
                 Check(curveCommands.Length == 2 && curveCommands.All(item => item.Size == RibbonItemSize.Standard && item.ShowText && item.ShowImage && item.Image != null),
                     "both new CAD tools have compact icons and labels");
                 Check((string)curveCommands.Single(item => item.Text == "PL 转填充").CommandParameter == "XYD_PL2HATCH " &&
                     (string)curveCommands.Single(item => item.Text == "CDR 简化").CommandParameter == "XYD_CDRSIMPLIFY ", "new tool commands are bound");
                 log.AppendLine("PASS V1.7 Ribbon commands and icons");
-                var import = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                var import = library.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Single(item => item.Text == "导入 CDR");
                 Check((string)import.CommandParameter == "XYD_CDRIMPORT " && import.Image != null, "CDR import button");
                 log.AppendLine("PASS CDR import command and icon");
@@ -104,7 +112,7 @@ namespace XYDSignTool.Tests
                     .Single(item => item.Text == "批量改色");
                 Check((string)color.CommandParameter == "XYD_SETCOLOR " && color.Size == RibbonItemSize.Standard &&
                     color.ShowText && color.ShowImage && color.Image != null, "batch color Ribbon entry");
-                var unlock = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
+                var unlock = library.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>()
                     .Single(item => item.Text == "解锁块图层");
                 Check((string)unlock.CommandParameter == "XYD_UNLOCKBLOCKLAYERS " && unlock.Size == RibbonItemSize.Standard &&
                     unlock.ShowText && unlock.ShowImage && unlock.Image != null, "block layer unlock Ribbon entry");
@@ -126,7 +134,7 @@ namespace XYDSignTool.Tests
                     var document = ((DockPanel)help.Content).Children.OfType<FlowDocumentScrollViewer>().Single().Document;
                     var text = new TextRange(document.ContentStart, document.ContentEnd).Text;
                     Check(help.Title.Contains("V" + typeof(HelpWindow).Assembly.GetName().Version.ToString(3)) &&
-                        text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
+                        text.Contains("XYD_RAIL_FREE") && text.Contains("XYD_RAIL_MAKE") && text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
                         text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("22 种纸张") &&
                         text.Contains("XYD_FRAME_CREATE") && text.Contains("XYD_TITLEBLOCK_EDIT") &&
                         text.Contains("补签异常位置") && text.Contains("版本记录") &&

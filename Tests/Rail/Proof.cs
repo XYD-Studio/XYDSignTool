@@ -14,14 +14,14 @@ public class Proof
     [CommandMethod("XYDRAILPROOFALL")]
     public static void Check(){
         File.WriteAllText(Path.Combine(Dir,"compare.txt"),"Proof\n");
-        foreach(string name in new[]{"lib","color","curves","final","AllFinal243_t3"}){
+        foreach(string name in new[]{"lib","color","curves","final","AllFinal275_t3"}){
             string path=Path.Combine(Dir,name+".dwg");
             if(File.Exists(Path.Combine(Dir,name+"-view.dwg")))path=Path.Combine(Dir,name+"-view.dwg");
-            if(!File.Exists(path))continue;
+            Ensure(File.Exists(path),"missing delivery "+name);
             try{
                 bool plain=name=="final"||name.EndsWith("_t3");
-                if(plain)FinalState.Verify(path,243);
-                else if(name=="curves")Delivery.Verify(path,243);
+                if(plain)FinalState.Verify(path,275,187);
+                else if(name=="curves")Delivery.Verify(path,275);
                 using(var db=new Database(false,true)){
                     db.ReadDwgFile(path,FileOpenMode.OpenForReadAndAllShare,true,"");db.CloseInput(true);
                     int qty=XYDSignTool.SignExtractor.ExtractFromDatabase(db,true).Count;
@@ -55,7 +55,7 @@ public class Proof
                             }
                         }
                         Log(name+" "+db.OriginalFileVersion+" "+vp.CenterPoint+" "+vp.Width+" "+vp.Height+" qty "+qty+" count "+count+" masks "+masks+" dyn masters "+masters);
-                        Ensure(count==243&&qty==0,"scope");
+                        Ensure(count==275&&qty==0,"scope");
                         t.Abort();
                     }
                 }

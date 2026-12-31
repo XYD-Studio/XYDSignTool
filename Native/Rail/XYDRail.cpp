@@ -90,7 +90,6 @@ struct Group {
         auto& a=lines.at(0);auto& b=lines.at(1);
         if(!sidebar)e.x=c.x;
         a.place(c,sidebar&&rt);b.place(e,sidebar&&rt);
-        if(sidebar&&rt)a.x=b.x=min(a.x,b.x);
         right=max(a.x+a.width(),b.x+b.width());
         if(sidebar){left=rt?min(a.x,b.x):origin;if(rt)right=origin;}
         else dx=-(left+right)*.5;
@@ -98,6 +97,7 @@ struct Group {
 };
 struct Builder {
     int kind,tint; long long mask;
+    map<string,string> directions;
     unordered_map<string,string> slots;
     map<string,Group> groups;
     unordered_map<string,string> glyphs;
@@ -210,13 +210,25 @@ struct Builder {
             wistringstream fields(options);fields.imbue(locale::classic());
             if(!(fields>>radius>>wallColor>>wallRatio))throw runtime_error("标识附加参数错误");
         }
+        while(getline(values,options)) {
+            if(options.empty())continue;
+            auto route=utf(options);
+            if(route.size()!=7 || route.find_first_not_of("0123456789",3)!=string::npos)
+                throw runtime_error("无效的标识方向");
+            directions[route.substr(0,3)]=route.substr(3);
+        }
         for(int sign:{-1,1}){
             slots["rw"+to_string(sign)]=num(sign*(300-radius));
             slots["rh"+to_string(sign)]=num(sign*(100-radius));
         }
         for(int c:{0xfff100,0x00a1e9})slots["bg"+to_string(c)]=to_string(wallColor<0?c:wallColor);
-        if(kind>=3)layoutAll();else for(int n=1;n<=(kind==0?8:kind==1?4:6);n++)state(n);
         auto src=resource(10+kind*6+tint);
+        // The two first-generation hand-calibrated templates remain accessible
+        // outside the insert catalog, even when the catalog grows.
+        if(resource(15+kind*6).empty()){
+            if(kind>2)kind=groups.count("01S")?2:1;
+            for(int n=1;n<=(kind==0?8:kind==1?4:6);n++)state(n);
+        }else layoutAll();
         ofstream file(filesystem::path(path),ios::out);
         for(size_t p=0;p<src.size();) {
             auto a=src.find('@',p);
@@ -236,7 +248,12 @@ using namespace rail;
 #define API extern "C" __declspec(dllexport) LPCWSTR WINAPI
 static thread_local wstring message;
 #define FAIL catch(const exception& e){message=wide(e.what());return message.c_str();}catch(...){return L"轮廓计算失败";}
+API RailVariants() {try{message=wide(resource(1));return message.c_str();}FAIL
+}
 API RailCatalog() {try{message=wide(resource(0));return message.c_str();}FAIL
+}
+API RailLayout(int kind) {
+    try{message=wide(resource(15+kind*6));return message.c_str();}FAIL
 }
 API RailMap(int kind) {
     try{message=wide(resource(14+kind*6));return message.c_str();}FAIL

@@ -5,7 +5,8 @@ struct Item {
     string id;
     Rect rect{};
     Label* label=nullptr;
-    double placed=0;
+    double placed=0,tx=0,ty=0;
+    bool arrow=false;
     char orientation='H';
     double width()const{return label?label->width():rect.w;}
 };
@@ -16,6 +17,7 @@ struct Layout {
     double sourceWidth=0;
     char align='C';
     vector<Item> items;
+    string route;
     void flow(){
         double bot=1e9,top=-1e9;
         for(auto& item:items){
@@ -32,6 +34,13 @@ struct Layout {
         spanY=top-bot;midY=(bot+top)*.5;
         if(icon==0)icon=spanY;
         sort(items.begin(),items.end(),[](auto& a,auto& b){return a.rect.x<b.rect.x;});
+        // Resolve the ink edge after orient() has positioned or hidden components.
+        // In legacy numbered layouts arrows are untagged graphics. Keep their
+        // explicit number alignment instead of mistaking them for pictograms.
+        const bool numbered=any_of(items.begin(),items.end(),[](const Item& item){
+            return item.label&&item.label->tag.find("编号")!=string::npos;
+        });
+        auto picture=[](const Item& item){return !item.label&&!item.arrow;};
         double prev=0;
         for(size_t i=0;i<items.size();){
             double start=items[i].rect.x,end=start+items[i].rect.w,used=0;
@@ -47,13 +56,19 @@ struct Layout {
                 double shift=inColumn?0:obj.rect.x-start;
                 used=max(used,shift+obj.width());
             }
+            bool right=align=='R';
+            if(captions&&(!numbered||!route.empty())){
+                bool before=any_of(items.begin(),items.begin()+i,picture);
+                bool after=any_of(items.begin()+j,items.end(),picture);
+                if(before!=after)right=after;
+                else if(!numbered&&!before)right=j<items.size()&&items[j].arrow;
+            }
             if(used>0){
                 width+=i?start-prev:0;
                 for(size_t k=i;k<j;++k){
                     auto& obj=items[k];Rect r=obj.rect;
                     double pad=r.x-start,space=end-start-r.w;
-                    // Captions following a separate icon column share one ink edge.
-                    if(captions)pad=align=='R'?used-obj.width():0;
+                    if(captions)pad=right?used-obj.width():0;
                     else if(obj.label&&space>.01){
                         if(abs(pad-space*.5)<3)pad=(used-obj.width())*.5;
                         else if(abs(space-pad)<4)pad=used-obj.width();
@@ -71,6 +86,14 @@ struct Band {double w=0,h=0,fixed=0;int half=0;vector<Layout> groups;};
 // Preserve the placement of layered safety artwork, frames, and vertical signs.
 // Each editable line has its own CDR ink box. Special layouts retain the original
 // attribute for editing and use the same glyph geometry before and after outlining.
+// Rotate the original artwork about its local centre. Translation is applied
+// before the native scale actions so the pivot also survives grip edits.
+void turn(Item& item,double cx,double cy,int steps){
+    double rad=steps*acos(-1.)/4;
+    slots["angle"+item.id]=num(steps*45.);
+    item.tx+=cx-cos(rad)*cx+sin(rad)*cy;
+    item.ty+=cy-sin(rad)*cx-cos(rad)*cy;
+}
 void plate(Band& band,Layout& g,const string& key){
     double width=g.sourceWidth,height=g.height;
     double scale=band.h/height;
@@ -158,6 +181,8 @@ void plate(Band& band,Layout& g,const string& key){
         width*=max(1.,wallRatio);
         height*=max(1.,1/wallRatio);
     }
+    string verticalRoute=directions.count(g.name)?directions.at(g.name):g.route;
+    if(kind==49&&!verticalRoute.empty()&&verticalRoute[0]=='0')originY-=80*content;
     for(auto& obj:g.items){
         auto r=obj.rect;
         if(!obj.label){
@@ -166,6 +191,23 @@ void plate(Band& band,Layout& g,const string& key){
             double k=fixed?f:content;
             double shift=role=='R'?extra*.5:role=='L'?-extra*.5:originX;
             double rise=role=='D'?-taller:0;
+            if(kind==49&&role=='D'&&!verticalRoute.empty()){
+                if(verticalRoute[0]=='0')slots["ref"+obj.id]="XYD_RAIL_EMPTY";
+                else {
+                    int step='7'-verticalRoute[0];
+                    double cx=r.x+r.w*.5,cy0=r.y+r.h*.5;
+                    turn(obj,cx,cy0,step);
+                    if(step%4){
+                        double reduced=k*.59;
+                        shift+=obj.tx*reduced/k+cx*(1-reduced/k);
+                        rise+=obj.ty*reduced/k+cy0*(1-reduced/k);
+                        slots["x"+obj.id]=num(-width*k*.5+shift*k);
+                        slots["y"+obj.id]=num(-height*f*.5+originY+rise*k);
+                        slots["s"+obj.id]=num(reduced);continue;
+                    }
+                    shift+=obj.tx;rise+=obj.ty;
+                }
+            }
             slots["x"+obj.id]=num(-width*k*.5+(fixed?0:shift*k));
             slots["y"+obj.id]=num(-height*f*.5+(fixed?0:originY+rise*k));
             slots["s"+obj.id]=num(k*width/g.sourceWidth);
@@ -233,6 +275,78 @@ void plate(Band& band,Layout& g,const string& key){
             y*content+originY-height*f*.5,color,composed);
     }
 }
+void orient(Layout& g){
+    if(g.route.empty())return;
+    auto code=directions.count(g.name)?directions.at(g.name):g.route;
+    const auto& src=g.route;
+    if(code[3]=='1'||code[3]=='2')g.align=code[3]=='2'?'R':'L';
+    if(code==src)return;
+    // A group contains at most one independent arrow, a composite pictogram,
+    // the bilingual caption and optional platform number. Preserve ink spacing.
+    vector<Item*> arrow,icon,text,digits;
+    for(auto& item:g.items){
+        if(item.arrow)arrow.push_back(&item);
+        else if(!item.label)icon.push_back(&item);
+        else if(item.label->tag.find("编号")!=string::npos)digits.push_back(&item);
+        else text.push_back(&item);
+    }
+    auto bounds=[](const vector<Item*>& col){
+        Rect r={1e8,1e8,-1e8,-1e8};
+        for(auto obj:col){
+            auto a=obj->rect;
+            r.x=min(r.x,a.x);r.y=min(r.y,a.y);
+            r.w=max(r.w,a.x+a.w);r.h=max(r.h,a.y+a.h);
+        }
+        r.w-=r.x;r.h-=r.y;return r;
+    };
+    if(!arrow.empty()){
+        auto& a=*arrow.front();
+        if(code[0]=='0')slots["ref"+a.id]="XYD_RAIL_EMPTY";
+        else{
+            auto& r=a.rect;
+            double x=r.x+r.w/2,y=r.y+r.h/2;
+            int steps=src[0]-code[0];
+            turn(a,x,y,steps);
+            double length=max(r.w,r.h);
+            if(steps%2)r.w=r.h=length*.79;
+            else if(steps%4)swap(r.w,r.h);
+            r.x=x-r.w/2;r.y=y-r.h/2;
+        }
+    }
+    if(!icon.empty()&&code[1]!=src[1]){
+        auto r=bounds(icon);
+        for(auto obj:icon)turn(*obj,r.x+r.w/2,r.y+r.h/2,src[1]-code[1]);
+    }
+    // Keep the native spacing when only the pictogram changes direction.
+    if(code[0]!=src[0]||code[2]!=src[2]||code[3]!=src[3]){
+        double next=0;
+        auto column=[&](const vector<Item*>& items,double gap){
+            if(items.empty())return;
+            auto r=bounds(items);
+            if(next>0)next+=gap*g.height;
+            for(auto obj:items){
+                obj->rect.x+=next-r.x;
+                if(!obj->label)obj->tx+=next-r.x;
+            }
+            next+=r.w;
+        };
+        bool lead=code[3]!='2',show=code[0]!='0';
+        if(show&&code[2]=='1')column(arrow,0);
+        if(lead)column(icon,.18);
+        if(lead||arrow.empty())column(digits,.09);
+        column(text,.105);
+        if(!lead&&!arrow.empty())column(digits,.09);
+        if(!lead)column(icon,.105);
+        if(show&&code[2]=='2')column(arrow,.18);
+    }
+    if(code[0]=='0'){
+        for(auto obj:arrow){
+            slots["x"+obj->id]=num(g.x);slots["y"+obj->id]=num(g.y);
+            slots["s"+obj->id]="1";
+        }
+        g.items.erase(remove_if(g.items.begin(),g.items.end(),[](const Item& v){return v.arrow;}),g.items.end());
+    }
+}
 void layoutAll(){
     map<string,Band> bands;
     istringstream stream(resource(15+kind*6));
@@ -241,7 +355,15 @@ void layoutAll(){
     while(getline(stream,line)){
         istringstream in(line);in.imbue(locale::classic());
         string type,id;in>>type>>id;
-        if(type=="F"){
+        if(type=="O"){
+            string route;in>>route;
+            for(auto& b:bands)for(auto& g:b.second.groups)if(g.name==id)g.route=route;
+        }else if(type=="B"){
+            auto& child=slots["ref"+id];
+            in>>child;slots["angle"+id]="0";
+            // Layout metadata is shared between the four tint/mask resources.
+            if(kind==49&&!(tint&1)&&child.size()>=2&&child.substr(child.size()-2)=="_C")child.back()='L';
+        }else if(type=="F"){
             auto& p=bands[id];in>>p.w>>p.h>>p.fixed>>p.half;
         }else if(type=="G"){
             string key;in>>key;auto& list=bands.at(key).groups;
@@ -250,7 +372,7 @@ void layoutAll(){
             if(in&&in.rdbuf()->in_avail()>0)in>>current->sourceWidth>>current->align;
         }else{
             if(!current)throw runtime_error("模板缺少图文组");
-            Item item;item.id=id;
+            Item item;item.id=id;item.arrow=type=="D";
             auto& r=item.rect;in>>r.x>>r.y>>r.w>>r.h;
             if(type=="T"){
                 in>>r.designW>>r.designH;
@@ -272,6 +394,7 @@ void layoutAll(){
         }
         double norm=1,limit=1,main=0,mark=0,outer=0,inner=0,sidebar=0;
         for(auto& g:band.groups){
+            orient(g);
             g.flow();
             norm=min(norm,band.h/(g.spanY+.30*g.icon+.18));
             if(g.side){
@@ -294,8 +417,8 @@ void layoutAll(){
                     auto& l=*item.label;
                     placeWord(l,f,x-l.ink.x*l.h*l.wf*f,y+(l.y-l.ink.y*l.h)*f,g.color);
                 }else{
-                    slots["x"+item.id]=num(x-item.rect.x*f);
-                    slots["y"+item.id]=num(y);
+                    slots["x"+item.id]=num(x+(item.tx-item.rect.x)*f);
+                    slots["y"+item.id]=num(y+item.ty*f);
                     slots["s"+item.id]=num(f);
                 }
             }

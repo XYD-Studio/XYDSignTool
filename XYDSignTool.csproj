@@ -106,6 +106,8 @@
   <ItemGroup>
     <Compile Include="CdrImport\*.cs" />
     <Compile Include="Rail\*.cs" />
+    <EmbeddedResource Include="Rail\Frame*.gz" LogicalName="XYDSignTool.Rail.%(Filename).gz" />
+    <Reference Include="System.Numerics" />
     <EmbeddedResource Include="Rail\CoachStates.bin" LogicalName="XYDSignTool.Rail.CoachStates" />
     <Compile Include="BatchTools\BatchCommands.cs" />
     <Compile Include="BatchTools\BatchOleImageEmbedCommands.cs" />

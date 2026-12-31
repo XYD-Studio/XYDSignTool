@@ -196,9 +196,9 @@ namespace XYDSignTool
         private RibbonTab CreateToolkitTab()
         {
             RibbonTab tab = new RibbonTab { Title = "XYD 工具集", Id = "XYD_TOOLKIT_TAB" };
-            RibbonPanelSource panelLib = CreatePanel(tab, "图库中心");
+            RibbonPanelSource panelLib = CreatePanel(tab, "图库与导入");
 
-            RibbonSplitButton dropSign = CreateSplitButton("标识图块", "block");
+            RibbonSplitButton dropSign = CreateSplitButton("标识属性表", "block");
             dropSign.Items.Add(CreateButton("A 型标识", "XYD_INS:A型", "block"));
             dropSign.Items.Add(CreateButton("D 型标识（中英）", "XYD_INS:D型", "block"));
             dropSign.Items.Add(CreateButton("E 型标识", "XYD_INS:E型", "block"));
@@ -212,8 +212,14 @@ namespace XYDSignTool
             dropFrame.Items.Add(CreateButton("A0 系列", "XYD_INS:XYD-TITLEBLOCK_A0", "frame"));
             dropFrame.Items.Add(CreateButton("封面系列", "XYD_INS:XYD-TITLEBLOCK_COVER", "frame"));
             dropFrame.Items.Add(CreateButton("A4 图框", "XYD_INS:XYD-TITLEBLOCK_A4", "frame"));
-            AddCompactColumn(panelLib, dropSign, dropFrame,
-                CreateButton("自定义图库", "XYD_CUSTOMBLOCKS ", "block", "添加自定义图块"));
+            AddCompactColumn(panelLib,
+                dropSign,
+                CreateButton("自定义图库", "XYD_CUSTOMBLOCKS ", "block", "添加自定义图块"),
+                CreateButton("解锁块图层", "XYD_UNLOCKBLOCKLAYERS ", "unlock"));
+            AddCompactColumn(panelLib,
+                CreateButton("导入 CDR", "XYD_CDRIMPORT ", "cdrimport"),
+                CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"),
+                CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
 
             RibbonPanelSource rail = CreatePanel(tab, "铁路标识");
             AddCompactColumn(rail,
@@ -221,26 +227,44 @@ namespace XYDSignTool
                 CreateButton("编辑标识", "XYD_RAIL_EDIT ", "edit"),
                 CreateButton("标识字体", "XYD_RAIL_FONT ", "replacetext"));
             AddCompactColumn(rail,
+                CreateButton("自由编辑", "XYD_RAIL_FREE ", "edit", "自由编排多组、双层指引，或复制已有标识"),
+                CreateButton("制作图库", "XYD_RAIL_MAKE ", "cdrimport", "从 CDR 批量制作铁路标识、追加状态和更新图稿"),
+                CreateButton("插入全套", "XYD_RAIL_LIBRARY ", "block"));
+            AddCompactColumn(rail,
                 CreateButton("选中加底", "XYD_RAIL_BG ", "setcolor"),
                 CreateButton("选中去底", "XYD_RAIL_NOBG ", "plfill"),
-                CreateButton("刷新标识", "XYD_RAIL_REFRESH ", "scale"));
+                CreateButton("选中转曲", "XYD_RAIL_CURVE ", "cdrsimplify"));
+            AddCompactColumn(rail,
+                CreateButton("选中加遮罩", "XYD_RAIL_WIPE ", "plfill"),
+                CreateButton("选中去遮罩", "XYD_RAIL_NOWIPE ", "edit"),
+                CreateButton("恢复文字", "XYD_RAIL_RESTORE ", "edit"));
             AddCompactColumn(rail,
                 CreateButton("全图加底", "XYD_RAIL_BGALL ", "setcolor"),
                 CreateButton("全图去底", "XYD_RAIL_NOBGALL ", "plfill"),
-                CreateButton("插入全套", "XYD_RAIL_LIBRARY ", "block"));
-            AddCompactColumn(rail,
-                CreateButton("选中加遮罩", "XYD_RAIL_WIPE ", "plfill"),
-                CreateButton("选中去遮罩", "XYD_RAIL_NOWIPE ", "edit"));
+                CreateButton("刷新标识", "XYD_RAIL_REFRESH ", "scale"));
             AddCompactColumn(rail,
                 CreateButton("全图加遮罩", "XYD_RAIL_WIPEALL ", "plfill"),
-                CreateButton("全图去遮罩", "XYD_RAIL_NOWIPEALL ", "edit"),
-                CreateButton("最终态天正", "XYD_RAIL_FINALT3 ", "batchprint", "只交付当前状态的转曲普通块，再调用天正整图导出"));
+                CreateButton("全图去遮罩", "XYD_RAIL_NOWIPEALL ", "edit"));
             AddCompactColumn(rail,
-                CreateButton("选中转曲", "XYD_RAIL_CURVE ", "cdrsimplify"),
                 CreateButton("转曲另存", "XYD_RAIL_OUT ", "dir"),
-                CreateButton("转曲天正", "XYD_RAIL_T3 ", "batchprint"));
+                CreateButton("转曲天正", "XYD_RAIL_T3 ", "batchprint"),
+                CreateButton("最终态天正", "XYD_RAIL_FINALT3 ", "batchprint", "只交付当前状态的转曲普通块，再调用天正整图导出"));
 
-            RibbonPanelSource panelSign = CreatePanel(tab, "标识系统算量");
+            RibbonPanelSource draw = CreatePanel(tab, "绘图与文字");
+            AddCompactColumn(draw,
+                CreateButton("曲线转 PL", "XYD_LINE2PL ", "linelen"),
+                CreateButton("PL 打断", "XYD_PLBREAK ", "plbreak"),
+                CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"));
+            AddCompactColumn(draw,
+                CreateButton("批量旋转", "XYD_MRO ", "rotate"),
+                CreateButton("批量缩放", "XYD_MSCALE ", "scale"),
+                CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
+            AddCompactColumn(draw,
+                CreateButton("查找字段", "XYD_FINDTEXT ", "findtext", "批量查字段"),
+                CreateButton("文本替换", "XYD_REPLACETEXT ", "replacetext", "批量文本替换"),
+                CreateButton("自动排号", "XYD_AUTONUMBER ", "autonumber"));
+
+            RibbonPanelSource panelSign = CreatePanel(tab, "清单算量");
             AddCompactColumn(panelSign,
                 CreateButton("清单中心", "XYD_SIGN_CENTER ", "table", "标识清单中心"),
                 CreateButton("映射清单", "XYD_SIGN_MAPPING ", "edit", "自定义映射清单"),
@@ -250,45 +274,25 @@ namespace XYDSignTool
                 CreateButton("导出清单", "XYD_XLS ", "dir", "导出普通清单"),
                 CreateButton("JSON 库", "XYD_JSON ", "json", "导出 JSON 库"));
 
-            RibbonPanelSource panelBatch = CreatePanel(tab, "出图与目录");
+            RibbonPanelSource panelBatch = CreatePanel(tab, "图框与出图");
             AddCompactColumn(panelBatch,
-                CreateButton("批量出图", "XYD_BATCHPRINT ", "batchprint"),
+                dropFrame,
+                CreateButton("制作属性图框", "XYD_FRAME_CREATE ", "blockcount", "制作属性图框"),
+                CreateButton("图框编辑", "XYD_TITLEBLOCK_EDIT ", "edit", "图框编辑"));
+            AddCompactColumn(panelBatch,
+                CreateButton("图框识别", "XYD_TITLEBLOCK_RULES ", "edit"),
                 CreateButton("目录中心", "XYD_DIRECTORY ", "table", "图纸目录中心"),
-                CreateButton("图框识别", "XYD_TITLEBLOCK_RULES ", "edit"));
-            AddCompactColumn(panelBatch,
-                CreateButton("图框编辑", "XYD_TITLEBLOCK_EDIT ", "edit", "图框编辑"),
-                CreateButton("制作属性图框", "XYD_FRAME_CREATE ", "blockcount", "制作属性图框"));
+                CreateButton("批量出图", "XYD_BATCHPRINT ", "batchprint"));
 
-            RibbonPanelSource panelStat = CreatePanel(tab, "统计与测量");
+            RibbonPanelSource panelStat = CreatePanel(tab, "统计与辅助");
             AddCompactColumn(panelStat,
                 CreateButton("图块计数", "XYD_COUNTBLK ", "blockcount"),
                 CreateButton("动块长度", "XYD_DYNLEN ", "dynlen"),
                 CreateButton("规格统计", "XYD_DYNSPEC ", "spec"));
             AddCompactColumn(panelStat,
-                CreateButton("曲线转 PL", "XYD_LINE2PL ", "linelen"),
                 CreateButton("线段总长", "XYD_LINELEN ", "linelen"),
-                CreateButton("查找字段", "XYD_FINDTEXT ", "findtext", "批量查字段"));
-            AddCompactColumn(panelStat,
-                CreateButton("文本替换", "XYD_REPLACETEXT ", "replacetext", "批量文本替换"),
                 CreateButton("查找相同", "XYD_FINDSAME ", "findsame"),
-                CreateButton("自动排号", "XYD_AUTONUMBER ", "autonumber"));
-            AddCompactColumn(panelStat,
-                CreateButton("批量旋转", "XYD_MRO ", "rotate"),
-                CreateButton("PL 打断", "XYD_PLBREAK ", "plbreak"),
-                CreateButton("批量缩放", "XYD_MSCALE ", "scale"));
-            AddCompactColumn(panelStat,
-                CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"),
-                CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"),
-                CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
-            AddCompactColumn(panelStat,
-                CreateButton("导入 CDR", "XYD_CDRIMPORT ", "cdrimport"),
-                CreateButton("解锁块图层", "XYD_UNLOCKBLOCKLAYERS ", "unlock"));
-
-            RibbonPanelSource panelImage = CreatePanel(tab, "图片工具");
-            AddCompactColumn(panelImage, CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
-
-            RibbonPanelSource panelHelp = CreatePanel(tab, "帮助");
-            AddCompactColumn(panelHelp, CreateButton("使用帮助", "XYD_HELP ", "help"));
+                CreateButton("使用帮助", "XYD_HELP ", "help"));
             return tab;
         }
 

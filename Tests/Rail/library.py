@@ -82,3 +82,83 @@ unlit=range(unlit_start,len(library))
 add('站台编号指引','plain',2400,600,[94665,94667,94669,94676,94678],
     ['向左','向上','向下','向右 · 编号在前','向右 · 站台在前'])
 plate_modes={'plate','round','coach','fixed','wall','digits','post'}
+
+# Rail1230A. Native visibility states describe structures. A plotted example may
+# override directions without adding a visibility state or another text slot.
+previous=library.copy()
+revised=(1,2,3,4,5,6,19,20,21,22,23,49,58)
+legacy=[legacy_guide]+[previous[k] for k in revised]
+def revise(k,panels,titles):
+ assert len(panels)==len(titles)
+ library[k]=library[k]._replace(panels=panels,states=titles)
+revise(1,[120021,120001,120013,120017],entry)
+revise(2,[(0,120753,120754),(120764,120763,0),(120774,120773,120778)],['右牌','左牌','双牌'])
+for k in (3,5):revise(k,library[k].panels[:3],['左进站口','右进站口','仅出站口'])
+revise(6,[library[6].panels[i] for i in (0,2,4)],['右牌','左牌','双牌'])
+revise(19,[959,124695],['常规版','简版'])
+revise(20,[1014,1015,124783],['编号在前','仅编号','站台在前'])
+revise(21,library[21].panels+[
+ (124725,124726,124729),(124709,124727,124728),(124745,124746,124747,124763,124764),
+ (0,124765,124781),(124800,124784,0),(0,124801,124782),(124817,124818,0),
+ (0,124834,124850),(124851,124852,0)],library[21].states+[
+ '编号＋屏＋时钟','时钟＋屏＋编号','双屏中置时钟','时钟＋编号','编号＋时钟',
+ '时钟＋编号站台','编号站台＋时钟','时钟＋站台编号','站台编号＋时钟'])
+revise(22,[library[22].panels[0],(124706,124705,124708),(125169,125168,125176)],
+ ['标准双牌','右牌带无障碍电梯','左牌带无障碍电梯'])
+revise(49,[3025],['竖版'])
+revise(58,[94665,94678],['编号在前','站台在前'])
+add('出站口+站台号指引','split',3000,600,[(124868,124873)])
+add('便捷换乘','split',4000,600,[(124986,),(124906,124891),(124923,124938)],
+ ['单牌','左出站／右换乘','左换乘／右出站'])
+add('无障碍电梯','plain',1500,400,[125144])
+# Per-group defaults. Clockwise from up (1..8), 0 hides, 9 = no such component.
+# Last two digits are arrow edge and icon/number edge (1 left, 2 right).
+routes={
+ 1:['M9591 L1911 R3322','M9591 L7711 R1922','M9591 R1922','M9591'],
+ 2:['R9591','L9191','L9591 R9591'],
+ 3:['M9191 L7711','M9191 R3322','M9191'],
+ 4:['M9591 L1911 R3322','M9591 L7711 R1922','M9591 R1922','M9591'],
+ 5:['M9191 L7711','M9191 R3322','M9191'],
+ 6:['R9191','L9191','L9191 R9191'],
+ 19:['M1111','M7911'],22:['L7911 R3921','L7911 R3921','L7911 R1921'],
+ 23:['R3322','L7711'],49:['M7999'],58:['M7911','M3922'],
+ 59:['L5511 R5911'],60:['M7911','L7711 R7911','L7911 R7711']}
+# Orders follow the source examples, including right-justified vertical arrows.
+def views(k):
+ d=library[k]
+ if k in (2,6):
+  for j,name in enumerate(combo):
+   v=1 if name.endswith("向上") else 5
+   yield j//2,name,' '.join(f'{s}9{v}91' for s in ('R' if j<2 else 'L' if j<4 else 'LR'))
+ elif k in (3,5):
+  for j,name in enumerate(exit):yield min(j,2),name,'M9591' if j==3 else ''
+ elif k==19:
+  for j,code in enumerate(['1111','7711','3322','6711','4322','6911','4922','5511','7911','5911','1911','3922','5922','1922']):
+   label=(previous[19].states+['简版左转','简版左置向下','简版左置向上','简版右转','简版右置向下','简版右置向上'])[j]
+   yield int(code[1]=='9'),label,'M'+code
+ elif k==22:
+  for j,r in enumerate(['','L1911','R1921','','']):
+   yield max(0,j-2),(previous[22].states+d.states[1:])[j],r
+ elif k in (49,58):
+  codes=['7999','3999','0999'] if k==49 else ['7911','1911','5911','3921','3922']
+  for j,code in enumerate(codes):yield int(j==4),previous[k].states[j],'M'+code
+ elif k==60:
+  for j,(state,code) in enumerate([(0,'7'),(0,'3'),(1,'77'),(2,'77'),(1,'33'),(2,'33'),(1,'73'),(1,'13'),(1,'71'),(2,'73'),(2,'71'),(2,'13')]):
+   title=d.states[state]+' '+''.join({'1':'↑','3':'→','7':'←'}[v] for v in code)
+   def route(i,v):
+    icon=v if state and i==state-1 else '9'
+    edge='2' if v=='3' or i==1 and v=='1' else '1'
+    if i==1 and v=='1' and state==2:icon='3'
+    return ('M' if not state else 'LR'[i])+v+icon+edge+edge
+   yield state,title,' '.join(route(i,v) for i,v in enumerate(code))
+ elif k==20:
+  for j in (0,2,1):yield j,d.states[j],''
+ else:
+  for j,name in enumerate(d.states):yield j,name,''
+def metadata_line(k):
+ oldIndex=1+revised.index(k)+len(library) if k in revised else -1
+ states=','.join(previous[k].states) if k in revised else ''
+ options=';'.join(routes.get(k,[]))
+ samples=';'.join(str(i)+':'+s for i,_,s in views(k))
+ return '|'.join([str(oldIndex),states,options,samples])
+assert sum(len(list(views(k))) for k in range(len(library)))==275

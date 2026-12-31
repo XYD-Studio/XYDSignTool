@@ -25,7 +25,7 @@ namespace XYDSignTool.Rail
             Write(table);var id=new RegAppTableRecord{Name=Sign.AppId};
             table.Add(id);Tr.AddNewlyCreatedDBObject(id,true);
         }
-        internal IEnumerable<ObjectId> All()
+        internal IEnumerable<ObjectId> All(bool includeOrdinary=false)
         {
             var block=Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
             var seen=new HashSet<ObjectId>();
@@ -35,7 +35,7 @@ namespace XYDSignTool.Rail
                 foreach(ObjectId item in b){
                     if(item.ObjectClass!=block)continue;
                     var br=Get<BlockReference>(item);
-                    if(Sign.Metadata(br)!=null)yield return item;
+                    if(Sign.Metadata(br)!=null||includeOrdinary&&!br.IsDynamicBlock&&!Recovery.Find(Tr,br).IsNull)yield return item;
                     else if(!br.IsDynamicBlock&&IsCoachRow(Get<BlockTableRecord>(br.BlockTableRecord))&&seen.Add(br.BlockTableRecord))
                         foreach(var child in Members(br.BlockTableRecord))yield return child;
                 }
@@ -45,6 +45,8 @@ namespace XYDSignTool.Rail
         {
             var br=Tr.GetObject(id,OpenMode.ForRead) as BlockReference;
             var s=Sign.Read(br);if(s==null)return null;
+            Recovery.Read(Tr,br,s);
+            Recovery.Capture(Tr,br,s);
             if(reconcile)s.Reconcile(Tr,br,out _);
             else s.Parameters(br,false);
             return s;
@@ -87,7 +89,7 @@ namespace XYDSignTool.Rail
         }
         // Never mutate a shared style. Rename the source DXF styles before cloning
         // so DuplicateRecordCloning.Ignore binds every attribute to its own family.
-        string Style(string name,string family,bool cn)
+        string Style(string name,string family,bool cn,LetterStyle snapshot=null)
         {
             var table=Get<TextStyleTable>(Db.TextStyleTableId);
             string stem=name+"-"+string.Concat(family.Select(c=>char.IsLetterOrDigit(c)?c:'_'));
@@ -95,7 +97,7 @@ namespace XYDSignTool.Rail
             int suffix=0;
             while(table.Has(key)){
                 var existing=Get<TextStyleTableRecord>(table[key]);
-                if(string.Equals(Sign.Family(existing.Font.TypeFace),Sign.Family(family),StringComparison.OrdinalIgnoreCase))return existing.Name;
+                if(snapshot!=null?snapshot.Matches(existing):string.Equals(Sign.Family(existing.Font.TypeFace),Sign.Family(family),StringComparison.OrdinalIgnoreCase))return existing.Name;
                 key=stem+"_"+(++suffix);
             }
             Write(table);
@@ -106,6 +108,7 @@ namespace XYDSignTool.Rail
                 st.FileName=File.Exists(local)?local:file;
             }
             st.Font=new FontDescriptor(family,false,false,cn?134:0,34);
+            if(snapshot!=null)snapshot.Apply(st);
             return key;
         }
         sealed class Job
@@ -134,6 +137,20 @@ namespace XYDSignTool.Rail
                             throw new InvalidDataException(j.Name+" 动态图块校验失败");
                         if(j.Model.Wipe&&!def.Cast<ObjectId>().Any(i=>Tr.GetObject(i,OpenMode.ForRead) is Wipeout))
                             throw new InvalidDataException("CAD 未能读取原生 WIPEOUT 遮罩");
+                        // Two slots can have different frozen faces after partial
+                        // outlining followed by a language-wide font change.
+                        foreach(ObjectId child in def){
+                            if(!(Tr.GetObject(child,OpenMode.ForRead) is AttributeDefinition ad))continue;
+                            int slot=Array.FindIndex(j.Model.Map,m=>m[1]==ad.Tag);
+                            if(slot<0||j.Model.Outlined(slot))continue;
+                            bool chinese=j.Model.Map[slot][2].EndsWith("0");
+                            var face=j.Model.Face(slot);
+                            j.Model.Styles.TryGetValue(slot,out var style);
+                            if(style!=null&&style.Family!=face)style=null;
+                            if(style==null&&j.Model.Frozen[slot]==null)continue;
+                            string chosen=Style(chinese?Sign.Chinese:Sign.English,face,chinese,style);
+                            Write(ad);ad.TextStyleId=Get<TextStyleTable>(Db.TextStyleTableId)[chosen];
+                        }
                         Write(def);Sign.Mark(def,j.Model.Signature);
                         t.Commit();
                         return def.ObjectId;
@@ -168,7 +185,10 @@ namespace XYDSignTool.Rail
                 foreach(var s in models){
                     s.Validate();
                     if(known.TryGetValue(s.Signature,out var id)){result[s.Key]=id;continue;}
-                    string root=Sign.Names[s.Kind],name=root;
+                    string root=s.Title;
+                    // A clipboard clone must never bind an unrelated same-name definition.
+                    if(s.Custom!=null)root+="_"+Studio.Hash(System.Text.Encoding.UTF8.GetBytes(s.Signature)).Substring(0,12);
+                    string name=root;
                     while(!names.Add(name))name=root+"_"+(++counter[s.Kind]).ToString("000");
                     todo.Add(new Job{Model=s,Name=name,Path=Path.Combine(dir,todo.Count+".dxf")});
                 }
@@ -207,13 +227,17 @@ namespace XYDSignTool.Rail
                 br.AttributeCollection.AppendAttribute(at);Tr.AddNewlyCreatedDBObject(at,true);
                 at.AdjustAlignment(Db);
             }
+            bool ordinary=s.Ordinary;
+            s.Ordinary=false;
             s.Parameters(br,true);s.Update(Tr,br);
+            s.Ordinary=ordinary;
             if(old!=null) {
                 var order=Get<DrawOrderTable>(owner.DrawOrderTableId);
                 Write(order);order.SwapOrder(old.ObjectId,br.ObjectId);
                 Write(old);old.Erase();
             }
             s.Id=br.ObjectId;
+            if(ordinary)return FinalState.Refreeze(this,br,s);
             return br;
         }
         internal void Replace(IList<Sign> batch,Action tick=null)
@@ -225,6 +249,18 @@ namespace XYDSignTool.Rail
                 tick?.Invoke();
                 var br=Get<BlockReference>(s.Id);
                 Place(s,defs[s.Key],br.Position,br.OwnerId);
+            }
+            // Static edits briefly evaluate a dynamic definition. Only discard
+            // newly created, unreferenced definitions from this transaction.
+            if(pending.Any(s=>s.Ordinary)){
+                var unused=new ObjectIdCollection();
+                foreach(var id in defs.Values.Distinct()){
+                    var master=Get<BlockTableRecord>(id);
+                    if(master.IsNewObject&&master.GetBlockReferenceIds(false,true).Count==0)unused.Add(id);
+                }
+                if(unused.Count==0)return;
+                Db.Purge(unused);
+                foreach(ObjectId id in unused)Tr.GetObject(id,OpenMode.ForWrite).Erase();
             }
         }
         internal int PlaceCoaches(Sign s,Point3d origin,IEnumerable<int> rows,double gap)
@@ -249,20 +285,15 @@ namespace XYDSignTool.Rail
         }
         internal int PlaceLibrary(Point3d start,Action tick=null)
         {
-            var signs=Enumerable.Range(0,Sign.Names.Length).Select(i=>new Sign(i)).ToList();
+            var signs=Sign.Samples().ToList();
             foreach(var s in signs)CurrentFonts(s);
             var defs=Prepare(signs,tick);
             int n=0;
             foreach(var s in signs){
-                for(int i=0;i<s.Pages.Length;i++){
-                    tick?.Invoke();
-                    s.Id=ObjectId.Null;s.State=i;
-                    s.DefaultDimensions();
-                    var pt=start+new Vector3d(n%8*11000,-n/8*3100,0);
-
-                    Place(s,defs[s.Key],pt,Db.CurrentSpaceId);
-                    n++;
-                }
+                tick?.Invoke();
+                var pt=start+new Vector3d(n%8*11000,-n/8*3100,0);
+                Place(s,defs[s.Key],pt,Db.CurrentSpaceId);
+                n++;
             }
             return n;
         }
@@ -274,6 +305,7 @@ namespace XYDSignTool.Rail
                 var br=Tr.GetObject(id,OpenMode.ForRead) as BlockReference;
                 var s=Sign.Read(br);
                 if(s==null)continue;
+                Recovery.Read(Tr,br,s);
                 bool changed=s.Reconcile(Tr,br,out bool rebuild);
                 if(upgrade&&s.RevisedLayout&&(s.CorrectCaptions()||
                     Sign.Metadata(Get<BlockTableRecord>(br.DynamicBlockTableRecord))!=s.Signature))

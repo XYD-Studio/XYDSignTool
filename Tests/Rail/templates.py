@@ -5,7 +5,7 @@ from dyn import *
 import re
 root=Path('../../Native/Rail')
 art=json.load(open('paths.json'))
-from library import library,unlit,legacy_guide,plate_modes
+from library import library,unlit,legacy_guide,plate_modes,legacy,revised,routes,metadata_line
 import struct
 names=[d.states for d in library]
 catalog=json.loads(Path('catalog.json').read_text('utf8'))
@@ -13,6 +13,7 @@ increment=json.loads(Path('increment.json').read_text('utf8'))
 guides=json.loads(Path('guides.json').read_text('utf8'))
 assert not (catalog.keys() & guides['panels'].keys())
 catalog.update(guides['panels'])
+catalog.update(json.loads(Path('dec30.json').read_text('utf8')))
 increment['3183']['words']=guides['gap']
 increment['4552']['parts']=[p for p in increment['4552']['parts'] if p[0] in guides['business_layers']]
 def safety(c):return (c>>16)>=185 and (c>>8&255)<85 and (c&255)<80
@@ -94,7 +95,7 @@ def build():
  if d.mode in plate_modes:
   plates()
   return
- if kind>=3:
+ if kind>=3 or modern and kind in (1,2):
   panelset()
   return
  if kind==0:
@@ -106,7 +107,7 @@ def build():
   w,h,sw,sh=screenaxes(mid,left,right,[(False,True)]*2+[(True,False)]*2+[(True,True)]*2)
  u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100,desc='比例为 1 时，输入 100 恢复自动排版')
  states={}
- for i,n in enumerate(names[kind],1):
+ for i,n in enumerate(d.states,1):
   cur=mid.copy()
   if kind==0:
    t=calibrated(str(i),w,h)
@@ -144,6 +145,11 @@ def finish(states,a,b):
   glyph=pr.d.blocks.new('XYD_GLYPH_SLOT_'+str(idx)+'_')
   glyph.block_record.dxf.explode=0
   glyphs[glyph.add_point((0,0)).dxf.handle]=idx
+ if modern and kind in routes:
+  empty=pr.d.blocks.new('XYD_RAIL_EMPTY')
+  empty.block_record.dxf.explode=0
+  for j,defs in enumerate(routes[kind],1):
+   for spec in defs.split():record('O',f'{j:02}'+spec[0],spec[1:])
  pr.save('tmp')
  s=Path('tmp.dxf').read_text(encoding='utf8');Path('tmp.dxf').unlink()
  # Use native IDs for all generated entities, keeping their action/visibility links intact.
@@ -151,6 +157,11 @@ def finish(states,a,b):
  for k in range(0,len(lines),2):
   if lines[k].strip()=='0':rec=lines[k+1];handle=''
   if lines[k].strip()=='5':handle=lines[k+1]
+  if rec=='INSERT' and handle in inserts and lines[k].strip()=='2' and modern and kind in routes:
+   g=inserts[handle]
+   out+=['  2','@ref'+g+'@',' 50','@angle'+g+'@']
+   record('B',g,lines[k+1])
+   continue
   if rec=='INSERT' and handle in inserts and lines[k].strip()=='10':
    g=inserts[handle]
    out+=[' 41','@s'+g+'@',' 42',('@v' if d.mode=='wall' else '@s')+g+'@',' 43','@s'+g+'@',' 10','@x'+g+'@'];continue
@@ -182,9 +193,9 @@ def finish(states,a,b):
   assert all('@'+axis+str(sign)+'@' in s for axis in ('rw','rh') for sign in (-1,1))
  if d.mode=='wall':
   for c in (0xfff100,0x00a1e9):s=s.replace('420\n'+str(c)+'\n','420\n@bg'+str(c)+'@\n')
- resources[10+6*kind+variant]=s
- resources[10+6*kind+4]='\n'.join(slots)
- resources[10+6*kind+5]='\n'.join(layout)
+ resources[10+6*template+variant]=s
+ resources[10+6*template+4]='\n'.join(slots)
+ resources[10+6*template+5]='\n'.join(layout)
 def screenaxes(mid,left,right,options):
  W,H,S=d.width,d.height,d.sw
  w=bl.param('单牌横向图长',(S/2,0),(S/2+W,0),False,False,True,mn=100)
@@ -229,22 +240,34 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
  base=min(a[2] for a in art) if region=='L' else max(a[2]+a[4] for a in art)-src['w'] if region=='R' else 0
  if base:X=math.copysign(d.width*.5,-base)+base
  fg=0xe0b282 if ref==1236 else 0xffffff
- if side=='S':fg=-1
+ if side in ('S','A','B'):fg=-1
  # In the last standalone platform layout the bilingual column ends at the number.
- record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')),*([0,'R'] if ref==94678 else []))
+ record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')),*([0,'R'] if ref in (94678,124783,124850,124851) else []))
  # Store each picture at its original offset. Text columns can then push arrows apart.
  for j,c,x,y,w,h,paths in art:
   tag='P'+str(j)
   block='XYD_RAIL_CDR_'+str(j)
+  clock=tint and 'hands' in src
+  if clock:block+='_CLOCK'
   if block not in pr.d.blocks:
    child=pr.d.blocks.new(block);child.block_record.dxf.explode=0
    for rings in paths:
     e=child.add_hatch(color=0);e.set_solid_fill(color=0,style=0)
     for n,ring in enumerate(rings):e.paths.add_polyline_path(ring,is_closed=True,flags=1 if not n else 0)
+   if clock:
+    for _,ink,_,_,_,_,components in src['hands']:
+     for rings in components:
+      mark=child.add_hatch(color=0);mark.set_solid_fill(color=0,style=0);mark.rgb=color(ink)
+      for n,ring in enumerate(rings):mark.paths.add_polyline_path(ring,is_closed=True,flags=1 if not n else 0)
   e=bl.b.add_blockref(block,(0,0),dxfattribs={'color':0})
   if tint or safety(c):e.rgb=color(c)
   inserts[e.dxf.handle]=tag;els.append(e)
-  record('A',tag,x,y,w,h)
+  # A directional arrow has a nine-segment contour. Its slot is separate
+  # from the framed icon so it can be hidden without hiding the text.
+  arrows={51,59,441,443,431,455,450,459,464,960,1124,1152,91014,91016,94666,94679,
+          120024,120029,120047,120008,120042,124696,124707,125162,125170,125177,
+          124872,124874,125000,124907,124905,124937,124939}
+  record('D' if modern and j in arrows else 'A',tag,x,y,w,h)
  if not art and not lines:raise ValueError(ref)
  langName=next((v[0] for v in lines if not v[0].isascii()),'站台')
  numbers=0
@@ -257,7 +280,7 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
    numbers+=1;suffix='编号'+('二' if numbers==2 else '')
    role=('站台'+side if d.mode=='screen' and kind!=6 else '标识')+suffix+'1'
   elif word.startswith('('):suffix='括号';role='括号1'
-  tag=group[:2]+dict(M='主',L='左',R='右',S='屏')[side]+suffix
+  tag=group[:2]+dict(M='主',L='左',R='右',S='屏',A='左屏',B='右屏')[side]+suffix
   idx=len(slots)
   slots.append('|'.join((group,tag,role,word)))
   record('T',idx,x,y,w,h,dw,dh)
@@ -293,6 +316,35 @@ def floorstate(i,w,h):
    els+=objects(i,k,'S' if k==1299 else 'M',key,t,(0,py),[(h,1,0)])
  return els
 
+def twin(i,refs,w,h,sw,sh):
+ # The reference point is the centre of the clock. sw drives both displays.
+ W,S=d.width,d.sw
+ cur=[]
+ for idx,(ref,side) in enumerate(zip(refs,'LASBR')):
+  display=idx in (1,3)
+  sign=-1 if idx<2 else 1
+  ang=math.pi if sign<0 else 0
+  width,height=(S,d.sh) if display else (W,d.height)
+  x=0 if idx==2 else sign*((W+S)*.5 if display else W+S)
+  pn=panel(width,height,x,color(catalog[str(ref)]['bg']))
+  def edge(axis,indices,mul,angle):
+   bl.stretch(axis,[(e,[5-i if e.dxftype()=='SOLID' and i>=2 else i for i in indices]) for e in pn],mul,angle)
+  if idx==2:
+   edge(w,[0,3],.5,math.pi);edge(w,[1,2],.5,0);moves=[]
+  elif display:
+   edge(sw,[0,3] if sign<0 else [1,2],2,ang)
+   bl.move(w,pn,.5,ang);moves=[(w,.5,ang),(sw,1,ang)]
+  else:
+   edge(w,[0,3] if sign<0 else [1,2],1.5,ang)
+   edge(w,[1,2] if sign<0 else [0,3],.5,ang)
+   bl.move(sw,pn,2,ang);moves=[(w,1,ang),(sw,2,ang)]
+  a,b=(sw,sh) if display else (w,h)
+  stretch(b,[pn],[2,3]);stretch(b,[pn],[0,1],'Base')
+  key=str(i)+side
+  record('F',key,width,height,0,int(not display))
+  cur+=pn+objects(i,ref,side,key,calibrated(key,a,b),(x,0),moves)
+ return cur
+
 def panelset():
  global u
  W,H=d.width,d.height
@@ -303,7 +355,7 @@ def panelset():
   X=(W+d.sw)/2
   bg=color(source[str(l or r)]['bg'])
   left=panel(W,H,-X,bg);right=panel(W,H,X,bg)
-  w,h,sw,sh=screenaxes(mid,left,right,[(l,r) for l,s,r in d.panels])
+  w,h,sw,sh=screenaxes(mid,left,right,[(v[0],v[-1]) for v in d.panels])
  elif d.mode in ('floor','split'):
   mid=[mask(W,H)] if wipe else []
   w,h=pair(mid,W,H,minw=750 if d.mode=='floor' else 200)
@@ -318,7 +370,14 @@ def panelset():
   cur=mid.copy();key=str(i)
   if d.mode=='floor':cur+=floorstate(i,w,h)
   elif d.mode=='screen':
+   if len(panels)==5:
+    states[f'{i:02} '+name]=twin(i,panels,w,h,sw,sh)
+    continue
    l,s,r=panels
+   if kind==21 and i>6:
+    cur=panel(d.sw,d.sh,0,color(catalog[str(s)]['bg']))
+    stretch(sw,[cur],[1,2]);stretch(sw,[cur],[0,3],'Base')
+    stretch(sh,[cur],[2,3]);stretch(sh,[cur],[0,1],'Base')
    record('F',key+'s',d.sw,d.sh,0,0)
    cur+=objects(i,s,'S',key+'s',calibrated(key+'s',sw,sh))
    record('F',key,W,H,0,1);t=calibrated(key,w,h)
@@ -327,6 +386,12 @@ def panelset():
     cur+=left if sgn<0 else right
     ang=math.pi if sgn<0 else 0
     cur+=objects(i,ref,side,key,t,(X*sgn,0),[(w,.5,ang),(sw,1,ang)])
+  elif d.mode=='split' and len(panels)==1:
+   pn=panel(W,H,0,color(catalog[str(panels[0])]['bg']),False)
+   stretch(w,[pn],[1,2]);stretch(w,[pn],[0,3],'Base')
+   stretch(h,[pn],[2,3]);stretch(h,[pn],[0,1],'Base')
+   record('F',key,W,H,0,0)
+   cur+=pn+objects(i,panels[0],'M',key,calibrated(key,w,h))
   elif d.mode=='split':
    for side,ref,sgn in [('L',panels[0],-1),('R',panels[1],1)]:
     x=sgn*W/4
@@ -339,7 +404,7 @@ def panelset():
     record('F',part,W/2,H,0,1)
     cur+=objects(i,ref,side,part,t,(x,0),[(w,.5,math.pi if sgn<0 else 0)])
   else:
-   sides=d.mode=='gate' and (kind==4 and i<4 or i<3)
+   sides=d.mode=='gate' and (kind in (1,4) and i<4 or i<3)
    t=calibrated(key,w,h,sides)
    record('F',key,W,H,0,0)
    cur+=objects(i,panels,'M',key,t)
@@ -501,21 +566,25 @@ def plates():
   for p in (u,calibrated('1',w,h)):bl.scale(p,trains,(0,0))
  finish(states,w,h)
 
-metadata=[]
-for kind,d in enumerate(library+[legacy_guide]):
- mode=d.mode+'~'+str(int(kind in unlit))
- if d.mode in plate_modes:mode+='~'+','.join(str(increment[str(j)]['w'])+'x'+str(increment[str(j)]['h']) for j in d.panels)
- if d is not legacy_guide:metadata.append('|'.join(map(str,[d.name,mode,d.width,d.height,d.sw,d.sh,*d.states])))
- for variant in range(4):
-  tint=variant&1;wipe=variant&2
-  build()
- print(kind,d.name,len(d.states),len(slots),flush=True)
- assert len(slots)<=62
-resources[0]='\n'.join(metadata)
-end=max(resources)+1
-offsets=[4*(end+2)];payload=[]
-for i in range(end):
- value=resources.get(i,'').encode('utf8')
- payload.append(value);offsets.append(offsets[-1]+len(value))
-(root/'RailData.bin').write_bytes(struct.pack('<'+str(end+2)+'I',end,*offsets)+b''.join(payload))
-print(sum(len(v.states) for v in library),'states')
+if __name__ == '__main__':
+ metadata=[]
+ resources[1]='\n'.join(metadata_line(k) for k in range(len(library)))
+ for template,d in enumerate(library+legacy):
+  modern=template<len(library)
+  kind=template if modern else ((22,)+revised)[template-len(library)]
+  mode=d.mode+'~'+str(int(kind in unlit))
+  if d.mode in plate_modes:mode+='~'+','.join(str(increment[str(j)]['w'])+'x'+str(increment[str(j)]['h']) for j in d.panels)
+  if modern:metadata.append('|'.join(map(str,[d.name,mode,d.width,d.height,d.sw,d.sh,*d.states])))
+  for variant in range(4):
+   tint=variant&1;wipe=variant&2
+   build()
+  print(kind,d.name,len(d.states),len(slots),flush=True)
+  assert len(slots)<=62
+ resources[0]='\n'.join(metadata)
+ end=max(resources)+1
+ offsets=[4*(end+2)];payload=[]
+ for i in range(end):
+  value=resources.get(i,'').encode('utf8')
+  payload.append(value);offsets.append(offsets[-1]+len(value))
+ (root/'RailData.bin').write_bytes(struct.pack('<'+str(end+2)+'I',end,*offsets)+b''.join(payload))
+ print(sum(len(v.states) for v in library),'states')

@@ -1,6 +1,39 @@
 # 铁路标识增补步骤
 
-先读[一页交接](../../Docs/铁路标识AI交接.md)。本页供开发时按需查阅。下列路径相对于仓库根目录。只编译现有插件时可直接跳到第 4 节。
+先读[开发交接](../../Docs/铁路标识AI交接.md)。本页供开发时按需查阅。下列路径相对于仓库根目录。只编译现有插件时可直接跳到第 4 节。
+
+## RailStudio 自建图库与自由编辑
+
+操作说明见[图库与自由编辑](../../Docs/铁路标识图库与自由编辑.md)。新增用户模板和状态只需操作窗口。后文的 Python 生成步骤用于开发内置目录。四个空白框架随两个 C# 项目嵌入。若需改动动态框的夹点，在本目录运行 `python studio_seed.py` 后重新构建。普通安装无需 Python。
+
+在独立输出目录用下文的 MSBuild 命令生成 RailTest.dll，另将本次构建的 XYDRail.dll 放在旁边。测试命令仅供测试程序集调用，均在公制空图或样图副本上运行。
+
+- `XYDSTUDIOCDR` 使用环境变量 `XYD_TEST_CDR` 指向 work-20261230-02 的 inc.cdr。读取完整原稿，用第 1 页的出站口和站台作为固定测试数据，输出独立示例库、临时组件数据与三份 DWG。
+- `XYDSTUDIOTEST` 测排版、交互、版本、DWG、动态转曲与普通块恢复，并输出 1 和 100 个引用的图纸。另设 `XYD_STUDIO_FIXTURES` 时，从其 studio-cdr、native-smoke 子目录读取已生成的样例和夹点测试结果，增加图稿更新和离线刷新检查。
+- `XYDSTUDIOBASE` 逐项试插允许追加状态的内置标识。核对 studio.txt 含 COMPLETE 且无 FAIL，同时执行 AUDIT。
+- `StudioNativeCheck.cs` 必须单独编译，只引用 acdbmgd、acmgd、accoremgd。在未加载插件的 2024 核心控制台中打开 studio-live.dwg 副本，加载检查 DLL，运行 `XYDNATIVEONLY`。保存 native-grips.dwg，并复核 native.txt。
+- `XYDSTUDIOVIEWS` 在单独目录处理 studio、cdr 两套 live、curves、final 文件，调整副本初始视图并复开检查元数据和算量。保持原始输入可重复使用。
+
+## 接手时只读核对
+
+在仓库根目录用以下命令核对当前目录及打印窗口。它不导出 CDR，也不重写模板。Rail1230A 应输出发光 34 种 84 状态、不发光 28 种 155 状态、总计 62 种 239 状态、275 个示例。若对比时工作树已有增量，先确认变更来源，保留已有修改。
+
+```powershell
+@'
+import sys
+sys.path.insert(0, "Tests/Rail")
+from library import library, unlit
+from windows import windows
+for dark, name in [(False, "发光"), (True, "不发光")]:
+    group = [d for k, d in enumerate(library) if (k in unlit) == dark]
+    print(name, len(group), sum(len(d.states) for d in group))
+rows = list(windows())
+assert len(rows) == 275 and sum(len(d.states) for d in library) == 239
+print("总计", len(library), sum(len(d.states) for d in library), len(rows))
+'@ | python -B -
+```
+
+图册编号从 1 开始，类型和打印窗口从 0 开始。图册第 59 种对应 `kind=58`。兼容模板 `legacy_guide` 由生成器追加在目录之外，不能计入全套。新类型从 `kind=62` 起。检查 `unlit` 的实际成员，追加不发光类型时显式登记，避免把 58 改成不发光。
 
 ## 1. 留存同一份原稿的两种数据
 
@@ -28,12 +61,20 @@
 - `library.py` 的 unlit_start 当前为 30。追加类型时检查 `templates.py` 的分类编码、位置分支和 `preview.py` 的目录分页，同时更新下方测试。车厢位置标 82 个状态均为固定图形，不用文字独立掩码。多行可编辑文案按行分槽，竖排和等间距字用隐藏属性驱动轮廓。
 - `Sign.Read` 支持三段旧记录与追加状态、圆角、底色的六段记录。Rail1229 的排版定义使用 flow2 签名，刷新时只升级签名过期或需纠正原始拼写的定义。请保留 `Sign.RevisedLayout` 的例外和旧版数据读取路径。按字族绑定独立样式，保留已转曲槽的历史字体。当前 DWG 全图统一后的插入字体存于命名对象字典 `XYD_RAIL_INSERT_FONTS`，取消操作回滚同一事务。
 
-### Rail1229B 站台指引修订
+### Rail1230A 版式、方向与可逆转曲
+
+- 在仓库外的制作副本目录准备 cdr.json、source.pdf。仅重放这批源序号时运行 `python Tests/Rail/extract_1230.py <目录>`。核对 50 个面板后使用 dec30.json。保留 catalog、increment、guides 和历次兼容模板。
+- library.py 的 revised 与 previous 保留旧模板，routes 设置各组方向默认值，views 列出 275 个示例。每组编码按箭头、图标、箭头侧、图文顺序保存。方向从 1 向上开始顺时针到 8，0 隐藏箭头，9 表示无此组件。末两位的 1、2 表示前后。改动时同步检查 C# Sign.Samples、RailDialog、Flow.inl、windows.py 和打印范围。
+- 动态标识的 XYD_RAIL_V2 新增 R3 和方向字段，兼容模板索引只在生成时使用。每个有可变文字的块参照保存 XYD_RAIL_TEXT XRecord，版本 1。禁止使用全图表或 ObjectId 作为恢复依据。03 保存各状态信息，04、05 只恢复当前版式。导出时复开核对记录、保护和数量。
+- 空图运行 XYDREVTEST、XYDROUTEUI。测试 DLL 旁放置 curves-view.dwg、final-view.dwg、AllFinal275_t3.dwg 三个独立副本，依次运行 XYDREVFILES 和 XYDREVOUT。另开空图运行 XYDREVALL，确认三份图纸各恢复 187 个实例并复开。检查 reverse、ui、rev*、export 的 txt 日志，无 FAIL，三版各含 187 份恢复记录。XYDBASE243 分别测试 Rail1229B 01 和 03。另运行 `python Tests/Rail/check_directions.py <XYDRail.dll绝对路径>` 测独立方向，第二个可选参数是同批打印构建的原生 DLL。
+- EXPLODE 回归使用独立副本，后接 AUDIT。跨图已有同名块时核对目标定义，不能以能读取元数据替代画面复核。
+
+### Rail1229B 站台指引修订（历史）
 
 - `python Tests/Rail/extract_guides.py <工作目录>` 绑定 2026-12-29 09:31 原稿，校验 1,629 个对象及 4,693 条 PDF 绘图记录。使用相同副本导出的 cdr.json 和 source.pdf，复核后将生成的 guides.json 放到 Tests/Rail。以 90000 加该页路径号作为发光面板及图形编号。继续保留 catalog.json、increment.json。
 - `library.py` 中 0–29 与 58 是发光，30–57 是不发光。添加类别时显式维护 unlit。58 虽然追加在末尾，但使用普通牌布局。今后以版式而非编号判断模板分支。第 5 种独立指引牌的文字列按原稿靠右。
 - 19 保留原 14 个槽并追加 2 个。22 新版为 3 状态、21 槽，旧版 4 状态、32 槽使用目录之外的兼容模板。生成器在可插入目录之后编译 legacy_guide。Sign.TemplateIndex 根据目录长度定位，DWG 中仍写入 22。对已读出的单个标识请用 s.Pages，以兼容旧图。旧版保持 flow2，四类改版使用 guide1。
-- 对 Rail1229 旧版 01 和 03 副本分别执行 XYDGUIDEOLD 和 XYDGUIDECURVES。核对 guides.txt 和 guidecurves.txt。对 Rail1228 的 01 执行 XYDREFRESH1228。旧图专项数量 74 和 238 都保留。最新图册和交付复核按 243，天正样图名 AllFinal243_t3.dwg。
+- 对 Rail1229 旧版 01 和 03 副本分别执行 XYDGUIDEOLD 和 XYDGUIDECURVES。核对 guides.txt 和 guidecurves.txt。对 Rail1228 的 01 执行 XYDREFRESH1228。旧图专项数量 74 和 238 都保留。该批图册和交付复核按 243，天正样图名 AllFinal243_t3.dwg。
 - 当前图册还会生成 changes.pdf，新增或重排后同步更新该单页和样本索引。XYDBGTEST 继续使用固定 238 实例对照图。
 
 ## 3. 生成模板并保证旧图可读
@@ -55,10 +96,11 @@ try {
 
 ## 4. 编译和回归
 
-按[打包说明](../../Packaging/README.md)准备 x64、VS 2022 v143、.NET、ObjectARX 和 Inno Setup。已有 SDK 缓存时可执行下列命令。普通安装包不包含测试命令。
+按[打包说明](../../Packaging/README.md)准备 x64、VS 2022 v143、.NET、ObjectARX 和 Inno Setup。已有 SDK 缓存时可执行下列命令。本地增补使用独立的安装包文件名，避免覆盖同版本的正式包。普通安装包不包含测试命令。
 
 ```powershell
-pwsh -NoProfile -File Packaging/Build-AutoCADPackage.ps1 -SkipSdkDownload
+$label = "RailLocal-" + (Get-Date -Format "yyyyMMdd-HHmmss")
+pwsh -NoProfile -File Packaging/Build-AutoCADPackage.ps1 -SkipSdkDownload -InstallerVersionLabel $label
 ```
 
 四组产物在 `Installer/Build/XYDSignTool.bundle/Contents`，每组需有 `XYDSignTool.dll`、`XYDRail.dll`、`XYDImageEmbed.dll`。安装包在 `Installer/Output`。
@@ -72,7 +114,7 @@ pwsh -NoProfile -File Packaging/Build-AutoCADPackage.ps1 -SkipSdkDownload
 
 ### 测试版构建与执行
 
-测试前按实际增量更新 `Library.cs`、`Proof.cs`、`windows.py` 中 243 的预期值。`Fonts.cs` 中的 74 是旧图回归基数，保持不变，保留明确的数量断言。用 VS 开发者 PowerShell 编译测试版，输出目录每次新建。
+测试前按实际增量更新 `Library.cs`、`Proof.cs`、`windows.py` 中 275 的预期值和天正样图名。同步核对 `Fonts.cs` 的分类数量及类型集合、`preview.py` 的目录行数与单页对照、`windows.py` 的面板数据来源和范围、`check_layout.py` 的版式覆盖。旧图专项中的 74、238 和混合图 240 保持不变。继续取 Rail1229B 的 01 和 03 副本测升级，保留其 243 个原实例。用 VS 开发者 PowerShell 编译测试版，输出目录每次新建。
 
 ```powershell
 $out = Join-Path $PWD ("artifacts/rail/test-" + [guid]::NewGuid().ToString("N"))
@@ -83,9 +125,9 @@ Copy-Item Installer/Build/XYDSignTool.bundle/Contents/AutoCAD2021-2024/XYD*.dll 
 ```
 
 1. 独立 AutoCAD 2024 或 accoreconsole，用新建的空白公制图 `NETLOAD` 加载 `RailTest.dll`。先跑 `XYDALLTEST`，核对 `all.txt` 的插入数量、全部状态及配色检查，执行 `AUDIT`。任何异常都需检查日志，不能只看进程返回码。
-2. 另开空图执行 `XYDRAILPROOFALL`。核对 `compare.txt`、`dialog.png` 和遮罩对照图。该命令会跳过缺失的图纸，必须确认 lib、color、curves、final 各有检查记录。天正样图另行通过真实 `TSaveAs` 生成，按 `Proof.cs` 约定放入测试目录复核。
+2. 用天正对 final-view.dwg 的副本实际执行 `TSaveAs`，将天正 3 文件按 `Proof.cs` 约定命名并放在测试 DLL 旁。另开空图执行 `XYDRAILPROOFALL`。核对 `compare.txt`、`dialog.png` 和遮罩对照图。该命令要求五份文件齐全，须确认 lib、color、curves、final 和天正 3 **五份**均有记录且无异常。缺少天正环境时注明未验证项。
 3. 三样块回归 `XYDRAILTEST` 在另一输出目录跑，避免同名 color.dwg 覆盖全套。性能用 `XYDRAILPERF`。正式 DLL 在独立进程用 `XYD_RAIL_LIBRARY` 插入全套，再测试去遮罩、加底、加遮罩、重复加遮罩、去底。每项全图操作覆盖模型和布局，复测旧图属性、长文、状态联动和缩放。
 4. 空图执行 `XYDFONTS`，然后对 V2.2.0 的 01 样图副本执行 `XYDOLD`。同目录 fonts.txt 应记录分类、单块隔离、选区、全图、重开、取消、旧图连续刷新等结果。`XYDINKTEST` 可单独重建并测试无底色 01。
-5. 图库采用八列，列距 11000、行距 3100。打开视图由 Library.cs 设置，交付用 *-view.dwg。以 0,0 为首块中心，分别对配色版和动态转曲版的副本在 accoreconsole 运行 `windows.script(0,243,"prints")` 和 `windows.script(0,243,"curved")` 生成的脚本。先在打印工作目录建好两个空子目录，使用 DWG To PDF.pc3、ANSI A 横向，关闭对象捕捉。对 line.dwg 和 noLineMask.dwg 按范围居中打印为 newline.pdf、newnoLineMask.pdf。
-6. 用 `python Tests/Rail/compare_plots.py <打印目录>` 对比转曲前后各窗口的 RGB 平均绝对差（另需 Pillow）。用 `python Tests/Rail/preview.py <打印目录>` 生成 preview.pdf，检查页数、目录、裁切、文字和无底色警示图标。另对 01 运行 `windows.script(69,156,"plain")`，打印工作目录中存在该子目录时 preview.py 将同时生成 contrast.pdf。
+5. 图库采用八列，列距 11000、行距 3100。打开视图由 Library.cs 设置，交付用 *-view.dwg。以 0,0 为首块中心，分别对配色版和动态转曲版的副本在 accoreconsole 运行 `windows.script(0,275,"prints")` 和 `windows.script(0,275,"curved")` 生成的脚本。先在打印工作目录建好两个空子目录，使用 DWG To PDF.pc3、ANSI A 横向，关闭对象捕捉。对 line.dwg 和 noLineMask.dwg 按范围居中打印为 newline.pdf、newnoLineMask.pdf。
+6. 用 `python Tests/Rail/compare_plots.py <打印目录>` 对比转曲前后各窗口的 RGB 平均绝对差（另需 Pillow）。用 `python Tests/Rail/preview.py <打印目录>` 生成 preview.pdf，检查页数、目录、裁切、文字和无底色警示图标。另对 01 运行 `windows.script(82,166,"plain")`，打印工作目录中存在该子目录时 preview.py 将同时生成 contrast.pdf。
 7. 更新交接基线和[使用说明](../../Docs/铁路标识全套说明.md)。只有本次获准发布时才按项目惯例更新版本、推送 main、打新标签，并把安装包作为对应 GitHub Release 附件，下载回验。

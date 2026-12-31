@@ -51,7 +51,7 @@ public class RailFonts
                 var boxes=ui.Controls.OfType<System.Windows.Forms.FlowLayoutPanel>()
                     .SelectMany(panel=>panel.Controls.OfType<System.Windows.Forms.FlowLayoutPanel>())
                     .SelectMany(row=>row.Controls.OfType<System.Windows.Forms.ComboBox>()).ToArray();
-                Assert(boxes.Length==2&&boxes[0].Items.Count==2&&boxes[1].Items.Count==31,"category list");
+                Assert(boxes.Length==2&&boxes[0].Items.Count==2&&boxes[1].Items.Count==34,"category list");
                 foreach(int group in new[]{1,0,1}){
                     boxes[0].SelectedIndex=group;
                     var ids=Sign.Kinds(group);
@@ -67,7 +67,7 @@ public class RailFonts
                 }
             }
         }
-        Log("PASS insertion dialog switches categories, all 59 choices map to their original IDs");
+        Log("PASS insertion dialog switches categories, all 62 choices map to their original IDs");
     }
     [CommandMethod("XYDFONTS")]
     public static void Test(){
@@ -75,7 +75,7 @@ public class RailFonts
         var db=Ap.DocumentManager.MdiActiveDocument.Database;
         try{
             CategoryDialog();
-            Assert(Sign.Kinds(0).SequenceEqual(Enumerable.Range(0,30).Concat(new[]{58}))&&Sign.Kinds(1).SequenceEqual(Enumerable.Range(30,28)),"classification");
+            Assert(Sign.Kinds(0).SequenceEqual(Enumerable.Range(0,30).Concat(new[]{58,59,60,61}))&&Sign.Kinds(1).SequenceEqual(Enumerable.Range(30,28)),"classification");
             Run(db,d=>{
                 Put(d,24,0);Put(d,24,1);Put(d,17,2);Put(d,17,3,true);
                 var partly=Put(d,1,4);partly.Mask=1;d.Replace(new[]{partly});

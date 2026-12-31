@@ -44,7 +44,7 @@ def page(head,minor):
  label(36,102,minor,11,soft)
  p.draw_line((36,118),(806,118),color=rule)
  p.draw_line((36,550),(806,550),color=rule)
- label(36,573,'铁路标准模板 20261225     /     图幅按版面缩放，标注单位为毫米，实际尺寸以 DWG 为准。',10,soft)
+ label(36,573,'Rail1230A     ·     2026.12.30     /     图幅按版面缩放，标注单位为毫米，实际尺寸以 DWG 为准。',10,soft)
  for i,name in enumerate(['发光目录','不发光目录','遮罩对照']):
   x=580+80*i
   label(x,573,name,11,teal,True)
@@ -59,14 +59,14 @@ def place_plot(rect,entry,folder):
   p.show_pdf_page(rect,doc,0,clip=clip)
 for caption,kinds in sections:
  count=sum(len(by_kind[k]) for k in kinds)
- page(caption+'目录',f'本类 {len(kinds)} 种图块，{count} 个状态。点击名称查看 CAD 打印图，点击页脚切换分类。')
+ page(caption+'目录',f'本类 {len(kinds)} 种图块，{count} 个示例。点击名称查看 CAD 打印图，点击页脚切换分类。')
  for i,k in enumerate(kinds):
   rows=(len(kinds)+1)//2
   x=36+i//rows*395
   y=142+i%rows*min(28,390/(rows-1))
   label(x,y,'%02d'%(k+1),11,teal,True)
   label(x+33,y,library[k].name[4:],11.5,ink,True)
-  label(x+286,y,'%d 个状态'%len(by_kind[k]),10,soft)
+  label(x+286,y,'%d 个示例'%len(by_kind[k]),10,soft)
   target=next(j for j,s in enumerate(sheets,2) if s[0]==k)
   label(x+346,y,'%02d'%(target+1),10,teal,True)
   p.draw_line((x,y+8),(x+373,y+8),color=rule,width=.45)
@@ -74,9 +74,10 @@ for caption,kinds in sections:
 for k,items,part in sheets:
  d=library[k]
  first,last=items[0][2]+1,items[-1][2]+1
- detail=sections[int(k in unlit)][0]+'     /     共 %d 个状态'%len(d.states)
- if len(items)<len(d.states):detail+=f'     /     本页 {first} 至 {last}'
- if d.sw:detail+='     /     单牌 %d × %d，动态屏 %d × %d'%(d.width,d.height,d.sw,d.sh)
+ detail=sections[int(k in unlit)][0]+'     /     %d 个原生状态     /     %d 个示例'%(len(d.states),len(by_kind[k]))
+ if len(items)<len(by_kind[k]):detail+=f'     /     本页 {first} 至 {last}'
+ if k==21:detail+='     /     含时钟的组合按整组尺寸标注'
+ elif d.sw:detail+='     /     单牌 %d × %d，动态屏 %d × %d'%(d.width,d.height,d.sw,d.sh)
  if d.mode=='post':detail+='     /     立柱另高 580'
  page('%02d   %s'%(k+1,d.name)+('    /    '+part if part else ''),detail)
  cols=4 if part else min(len(items),2)
@@ -103,43 +104,49 @@ assert len(out)==pages
 for origin,rect,num in links:
  out[origin].insert_link({'kind':fitz.LINK_GOTO,'from':rect,'page':num,'to':fitz.Point(0,0)})
 out.set_toc(toc)
-out.set_metadata({'title':f'铁路标识图册 · {len(library)} 种图块与 {len(entries)} 个状态'})
+out.set_metadata({'title':f'铁路标识图册 · {len(library)} 种图块与 {len(entries)} 个示例'})
 out.subset_fonts()
 out.save(root/'preview.pdf',garbage=4,deflate=True)
 
-# One-page review with the revised CAD windows at a readable scale.
+# Use the same CAD windows in the shorter review, without external links.
+changes={
+ 19:'原 8 例，现 14 例。常规版与简版各保留一个原生状态，箭头方向和位置可独立调整。',
+ 20:'原 2 例，现 3 例。新增站台在前的版式，原仅编号状态仍保留。',
+ 21:'原 3 例，现 12 例。新增带时钟、双屏中置时钟及不带屏的组合。',
+ 22:'原 3 例，现 5 例。标准双牌、右侧带电梯、左侧带电梯各一个状态，两侧箭头分别设置。',
+ 59:'新增组合牌。左侧指向出站口，右侧指向站台，可分侧调整。',
+ 60:'新增 12 例。单牌及两种左右组合共 3 个原生状态，各区方向单独设置。',
+ 61:'新增独立无障碍电梯标识。'
+}
+review=[(k,g) for k,g,_ in sheets if k in changes]
 out=fitz.open()
-p=out.new_page(width=1000,height=822)
-label(36,34,'XYD    /    铁路标识    /    2026.12.29',11,teal,True)
-label(36,76,'站台编号指引与本次修订',25,ink,True)
-label(693,74,'AutoCAD 2024   /   配色版实打印   /   单位 mm',11,soft)
-p.draw_line((36,95),(964,95),color=rule)
-label(36,123,'站台编号指引动静结合',16,ink,True)
-label(36,144,'单牌 2250 × 750     /     动态屏 4800 × 750',11,soft)
-label(661,123,'站台编号指引',16,ink,True)
-label(661,144,'独立牌 2400 × 600',11,soft)
-for i,entry in enumerate(by_kind[22]):
- y=166+121*i
- label(36,y+11,('左右分流','左侧直行，右侧向右','左侧向左，右侧直行')[i],11,teal,True)
- place_plot(fitz.Rect(36,y+26,616,y+75),entry,'prints')
-for i,entry in enumerate(by_kind[58]):
- y=163+112*i
- label(661,y+12,entry[3],11,teal,True)
- place_plot(fitz.Rect(661,y+22,964,y+101),entry,'prints')
-p.draw_line((637,115),(637,746),color=rule)
-p.draw_line((36,502),(616,502),color=rule)
-label(36,534,'出站引导    /    新增向下',13,ink,True)
-place_plot(fitz.Rect(36,545,312,624),by_kind[19][7],'prints')
-label(36,655,'小心站台间隙    /    英文更新',13,ink,True)
-place_plot(fitz.Rect(36,667,312,759),by_kind[50][0],'prints')
-label(338,534,'商务候车指引    /    第三款去掉箭头',13,ink,True)
-for i,entry in enumerate(by_kind[49]):
- x=338+i*94
- place_plot(fitz.Rect(x,547,x+87,722),entry,'prints')
- label(x+18,741,('01 向左','02 向右','03 无箭头')[i],10,teal,True)
-p.draw_line((36,779),(964,779),color=rule)
-label(36,803,'图幅按版面缩放。旧图中的双编号动静结合牌仍按原四种状态显示，新插入时提供上方三种版式。',11,soft)
-out.set_metadata({'title':'铁路标识 · 站台编号指引与本次修订'})
+toc=[]
+for k,items in review:
+ p=out.new_page(width=842,height=595)
+ head=library[k].name[4:]
+ toc.append([1,head,len(out)])
+ label(36,36,'XYD     /     铁路标识修订图     /     Rail1230A',11,teal,True)
+ label(741,36,'%02d   /   %02d'%(len(out),len(review)),11,soft)
+ label(36,78,head,23,ink,True)
+ label(36,102,changes[k],11,soft)
+ p.draw_line((36,118),(806,118),color=rule)
+ cols=1 if len(items)<3 else 2
+ rows=(len(items)+cols-1)//cols
+ for i,entry in enumerate(items):
+  n,_,j,title,w,h,*rest=entry
+  x=36+i%cols*(780/cols)
+  y=130+i//cols*413/rows
+  bw=780/cols-10
+  bh=413/rows-8
+  p.draw_rect((x,y,x+bw,y+bh),color=rule,width=.65)
+  label(x+10,y+18,'%02d   %s'%(j+1,title),10,ink,True)
+  label(x+bw-96,y+18,'%d × %d'%(w,h),9.5,soft)
+  place_plot(fitz.Rect(x+9,y+24,x+bw-9,y+bh-6),entry,'prints')
+ p.draw_line((36,550),(806,550),color=rule)
+ label(36,573,'AutoCAD 2024     /     配色版实打印     /     单位 mm     /     图幅按版面缩放',10,soft)
+ label(625,573,'全套图册   ·   第 %02d 类'%(k+1),10,teal,True)
+out.set_toc(toc)
+out.set_metadata({'title':'铁路标识 · 7 类修订与新增示例'})
 out.subset_fonts()
 out.save(root/'changes.pdf',garbage=4,deflate=True)
 

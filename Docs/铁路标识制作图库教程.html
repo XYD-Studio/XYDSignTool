@@ -1,0 +1,199 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>铁路标识 · 制作图库操作教程</title><style>
+:root{--ink:#162e42;--teal:#006d64;--light:#e5f5ef;--bg:#f0f4f6;--rule:#d5e2e5}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:66px}
+body{margin:0;color:var(--ink);font:15px/1.67 "Microsoft YaHei","Microsoft YaHei UI",sans-serif;background:#e0e9eb;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+nav{position:sticky;z-index:1;top:0;display:flex;justify-content:center;gap:22px;padding:15px 5px;background:var(--ink)}
+nav a{color:white;text-decoration:none;font-size:14px}
+nav a:hover{color:#99e6d5;text-decoration:underline}
+article{margin:24px auto;max-width:846px;padding:38px 49px 26px;background:white;display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;justify-content:space-between}
+header{font-weight:700;border-top:4px solid var(--teal);padding-top:11px;font-size:13px;letter-spacing:.6px}
+header strong{color:var(--teal)}header span{font-size:12px;color:#436478}
+h1{margin:14px 0 5px;line-height:1.33;font-size:30px;letter-spacing:.3px}
+em{font-style:normal;font-size:24px;margin-right:14px;font-family:Arial;font-weight:bold;color:var(--teal)}
+p{margin:6px 0}strong{color:#075c59}
+p:has(> strong:only-child){font-size:16px;padding-top:7px;margin:5px 0;color:var(--teal)}
+ol{margin:13px 0 7px;padding-left:0;list-style:none;counter-reset:flow}
+ol li{position:relative;padding-left:31px;margin:8px 0;counter-increment:flow}
+ol li:before{position:absolute;left:0;top:2px;width:21px;height:21px;border-radius:50%;text-align:center;line-height:21px;font-weight:bold;font-size:12.5px;color:#fff;content:counter(flow);background:var(--teal)}
+ul{margin:6px 0;padding-left:21px}ul li{margin:4px 0}
+li::marker{color:var(--teal)}
+table{border-collapse:collapse;font-size:14px;line-height:1.59;width:100%;margin:12px 0;border-bottom:1px solid var(--rule)}
+td,th{padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#163b4c;color:white;font-weight:500}tr:nth-child(2n){background:var(--bg)}td:first-child{font-weight:700}
+#s3 td:first-child{width:19%}#s4 td:first-child{width:35%}
+#s1 td,#s2 td{white-space:nowrap}
+code{font:95% Consolas,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+figure{margin:12px 0 8px;padding:11px 15px;background:#edf5f4;border-left:3px solid var(--teal);font-size:14px;line-height:1.63}
+figure b{color:var(--teal)}
+figure .bar{display:flex;gap:18px;justify-content:space-between;flex-wrap:wrap;align-items:center}
+.muted{color:#536874}figure .row{margin-top:6px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.candidate{display:inline-flex;gap:7px;align-items:center;background:#fff;border:1px solid #d1dedf;font-size:13px;padding:4px 9px}
+.candidate i{width:13px;height:13px;border:1px solid #7c939c;position:relative}
+.chosen i{background:#007467;border:1px solid #007467}.chosen i:after{content:"";position:absolute;top:0px;left:3px;width:3.5px;height:7.5px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(43deg)}
+.chosen{color:var(--teal);border-color:#78b6ac;font-weight:bold}
+.sign{display:flex;align-items:center;justify-content:center;gap:13px;font-size:20px;background:#006f64;color:#fff;line-height:1.3;font-weight:bold;padding:7px 15px;letter-spacing:.5px;min-width:165px}
+.sign small{font:12px/1.2 Arial;display:block;letter-spacing:0}
+.sign.blue{background:#174761}.arrow{display:inline-flex;align-items:center;font-family:Arial;font-weight:bold;font-size:34px}
+.fine,.note{color:#4c6374;font-size:13px}.fine{margin:5px 0 0}footer{color:#426075;margin-top:auto;font-size:12px;border-top:1px solid #bed0d3;padding:10px 0 0}footer b{font:bold 13px Arial;color:var(--teal)}
+main{padding-bottom:13px}
+#s1 p:last-child{font-size:13px;color:#4a6372}
+@page{size:A4;margin:0}
+@media print{
+nav{display:none}body{background:white;font-size:11pt;line-height:1.65}article{width:210mm;min-height:296.7mm;max-width:unset;break-after:page;margin:0;padding:11mm 14mm 9mm}article:last-child{break-after:auto}
+table{font-size:10.35pt}h1{font-size:22pt;margin-top:13px}figure{font-size:10.2pt}
+td,th{padding:7px 8px}p:has(> strong:only-child){font-size:12pt}
+}
+@media screen and (max-width:790px){
+article{padding:23px 19px;margin:10px auto}h1{font-size:23px}header,footer{font-size:11px;gap:8px}header span{letter-spacing:0;font-size:11px}nav{gap:9px;flex-wrap:wrap}nav a{font-size:12px}td,th{padding:6px 4px;font-size:13px}#s1 td,#s2 td{white-space:normal}figure .bar{gap:6px}em{font-size:20px;margin-right:6px}#s3 td:first-child{width:23%}figure .row{gap:4px}
+}
+</style></head><body><nav><a href="#s1">1　旧模板新增</a><a href="#s2">2　新 CDR 建牌</a><a href="#s3">3　标注与入库</a><a href="#s4">4　独立图库文件</a></nav><article id="s1"><main><header><strong>XYD 工具集　/　铁路标识　/　制作图库</strong><span>标准模板 · 只选两幅</span></header><h1><em>01</em>旧模板里只加两块新牌</h1><div class="note">CAD 入口　铁路标识 → 制作图库 → 打开 CDR　　命令　XYD_RAIL_MAKE</div><p>以《铁路标准模板20261225.cdr》为例，假设这次新增「东站网约车上客点」和「东站旅游咨询」。插件会读取所选页的全部候选图稿，需要你指定哪两幅入库。</p><p><strong>另建独立图库文件请先看第 4 页。</strong> 新增用「打开 CDR」。只有替换原状态时才选「更新图稿」。</p>
+<figure><div class="bar"><b>左侧清单示意　·　只勾两条</b><span>点名称看预览，打勾才入库</span></div><div class="row"><span class="candidate muted"><i></i>原有标识 A</span><span class="candidate chosen"><i></i>东站网约车上客点</span><span class="candidate muted"><i></i>原有标识 B</span><span class="candidate chosen"><i></i>东站旅游咨询</span></div></figure><ol>
+<li><strong>在 CorelDRAW 里保存模板。</strong> 每块新牌各成一组，包含底板、箭头、图标和文字。建议把两块新牌放在原稿的一处空白区域，彼此留空，方便框选。</li>
+<li><strong>在 CAD 打开改过的标准模板。</strong> 进入「制作图库 → 打开 CDR」，选新增两块所在的页。点左侧「清空勾选」，原有标识保持不勾选。</li>
+<li><strong>只选两块新牌。</strong> 列表里能找到时，逐行点名称查看预览，再勾选对应的两个复选框。列表太长或新牌没有单列时，按下面的框选方法操作。</li>
+<li><strong>核对尺寸。</strong> 两块都按 1∶100 画时，顶部「倍率」填 100，点「应用」。两块比例不同时，保持倍率为 1，逐块在右侧左框填成品宽、右框填成品高，点「应用宽高（mm）」。勾选「不发光」只决定分类。</li>
+<li><strong>分别命名并标注。</strong> 按下表填写两条记录，完成后按「标注与入库核对」提交。两块分属不同页面时，每页分别提交，切页会清空当前草稿。</li>
+</ol>
+<p><strong>最适合大模板的框选方法</strong></p>
+<p>点「整页」，滚轮放大、中键平移。从第一块牌左上方的空白处向右下方拖框，完整包住底板和内容，松手后点「框选新图稿」。再点「整页」，对第二块重复一次。每次只框一块，新建的条目会自动打勾。原先的候选条目不要重复勾选。</p>
+<table>
+<thead>
+<tr>
+<th>示例图块名</th>
+<th>状态名</th>
+<th>CDR 尺寸（mm）</th>
+<th>成品宽 × 高（mm）</th>
+<th>分类</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>东站网约车上客点</td>
+<td>标准版</td>
+<td>30 × 6，1∶100</td>
+<td>3000 × 600</td>
+<td>发光</td>
+</tr>
+<tr>
+<td>东站旅游咨询</td>
+<td>标准版</td>
+<td>120 × 40，1∶10</td>
+<td>1200 × 400</td>
+<td>不发光</td>
+</tr>
+</tbody>
+</table>
+<p>原模板中发光牌通常为 1∶100，不发光牌通常为 1∶10，站台挡墙警示标语按原注为 1∶100。表内尺寸仅作示范，实际以图稿标注为准。</p>
+</main><footer><span>RailStudio 预览版　2.3.2</span><span>下一步见第 3 页　·　标注与入库核对</span><b>01 / 04</b></footer></article><article id="s2"><main><header><strong>XYD 工具集　/　铁路标识　/　制作图库</strong><span>全新文件 · 两牌分组</span></header><h1><em>02</em>用新 CDR 制作两块标识</h1><div class="note">CAD 入口　铁路标识 → 制作图库 → 打开 CDR　　命令　XYD_RAIL_MAKE</div><p>新文件可以只放这两块牌，无需复制整套标准模板。以下用「南站行李寄存」和「南站母婴室」演示，两块都按实际尺寸绘制。</p><p>默认加到本机图库。需要另存只含这两块的文件时，先看第 4 页。</p>
+<figure><div class="bar"><b>CDR 排版示意　·　每块单独按一次 Ctrl+G</b><span>保留文字和底板</span></div><div class="row"><div class="sign"><span class="arrow">←</span><div>行李寄存<small>Left Luggage</small></div></div><span class="muted">　中间留空　</span><div class="sign blue"><div>母婴室<small>Baby Care</small></div><span class="arrow">→</span></div></div></figure><ol>
+<li><strong>新建 CDR。</strong> 单位选毫米。建议按 1∶1 绘制，给每块牌画一块完整底板，放上图标、箭头和文字。中英文尽量保留为可编辑文字。</li>
+<li><strong>每块牌分别群组。</strong> 选中第一块的底板和全部内容，按 Ctrl+G。再单独群组第二块。两块放在同一页并留出空隙，尺寸线、说明文字放在组外。保存为「南站新增标识.cdr」。</li>
+<li><strong>在 CAD 读取。</strong> 打开「铁路标识 → 制作图库 → 打开 CDR」，选择刚保存的新文件。按 1∶1 绘制时保持倍率 1。如果两块都按 1∶10 绘制，填 10 后点「应用」。顶部倍率会调整整页候选图稿。</li>
+<li><strong>核对候选图稿。</strong> 逐项点开，确认每条只包含一块完整的牌。若列表正好两条且都正确，可点「全选」。有额外条目时只勾目标两条。</li>
+<li><strong>填写图块名和状态名。</strong> 按下表分别填写，检查宽高后，按「标注与入库核对」完成入库。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>新 CDR 中的图稿</th>
+<th>图块名</th>
+<th>状态名</th>
+<th>预览应显示（mm）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一块</td>
+<td>南站行李寄存</td>
+<td>标准版</td>
+<td>2400 × 600</td>
+</tr>
+<tr>
+<td>第二块</td>
+<td>南站母婴室</td>
+<td>标准版</td>
+<td>1800 × 600</td>
+</tr>
+</tbody>
+</table>
+<p><strong>如果两块被识别成一幅</strong></p>
+<p>先点「清空勾选」，回到「整页」，从左向右只框第一块，点「框选新图稿」。再回到「整页」框第二块，点「框选新图稿」。保留新建的两条勾选，合在一起的那条不要勾。</p>
+<p><strong>如果某一块少了底板或多选了说明文字</strong></p>
+<p>先在左侧选中那一条，再点「整页」重新框好范围，点「修正范围」。这会替换该条的原标注，建议先修正范围再标注组件。</p>
+</main><footer><span>RailStudio 预览版　2.3.2</span><span>下一步见第 3 页　·　标注与入库核对</span><b>02 / 04</b></footer></article><article id="s3"><main><header><strong>XYD 工具集　/　铁路标识　/　制作图库</strong><span>两种方法共用</span></header><h1><em>03</em>标注组件，核对入库结果</h1><p>两种方法都要完成这一步。点左侧第一条新牌，检查中间预览，在右侧设定组件。完成第一块后再点第二块。</p>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>牌面</td>
+<td>检查底板范围及颜色。底板被识别为「固定图形」时，选中它，改成「底色」，点「应用标注」。切换「加底」「遮罩」查看效果。</td>
+</tr>
+<tr>
+<td>箭头</td>
+<td>选中箭头，类型选「箭头」，按需勾「可旋转」。填写素材名，想在自由编辑中使用就勾「加入素材库」，点「应用标注」。</td>
+</tr>
+<tr>
+<td>图标</td>
+<td>单击图形，或按 Ctrl 多选构成同一图标的路径。类型选「图标」，单独设置是否可旋转，点「应用标注」。第二块有相同图形时先看自动复用结果。</td>
+</tr>
+<tr>
+<td>中文、英文与编号</td>
+<td>核对自动识别的原文和字体。已转曲的字可保留轮廓。要改字时框选完整字形，选「中文」「英文」或「大数字」，补录内容和字体，点「应用标注」，勾「原轮廓」对照。</td>
+</tr>
+<tr>
+<td>分区和锁定</td>
+<td>普通单层牌用「整牌」「上层」。左右两区分别指定「左区」「右区」。需要随改字一起移动的组件放在同区、同层，位置固定的组件勾「锁定」。</td>
+</tr>
+</tbody>
+</table>
+<p><strong>如何判断建成了两种标识</strong></p>
+<ul>
+<li>两个独立标识请填两个不同且未使用过的图块名，状态名都可以叫「标准版」。新建时按实际情况勾「不发光」，「文字独立」可保持默认勾选。</li>
+<li>只有希望同一块牌切换两种版式时，才用同一个图块名，分别填「常规版」「简版」等不同状态名。选中已有图块名会向该标识追加状态。</li>
+</ul>
+<figure><div class="bar"><b>确认框示意　·　新建两种标识</b><span>处理 2 种标识　新增 2 个状态　更新 0 个</span></div><div class="row"><span class="candidate chosen">新建　东站网约车上客点 / 标准版</span><span class="candidate chosen">新建　东站旅游咨询 / 标准版</span></div></figure><p><strong>最后做三次核对</strong></p>
+<ol>
+<li><strong>看勾选。</strong> 点「应用标注」也会自动勾选当前图稿。提交前检查左侧只勾两条。整页预览提示的对象数包含底板、图标和文字，可能远大于 2。</li>
+<li><strong>看确认框。</strong> 点「核对并批量入库」。本次应显示「处理 2 种标识，新增 2 个状态，更新 0 个」，两行明细均为「新建」。旧模板中跳过很多幅是正常现象。看到「追加」「更新」或数量不符时，点「取消」回去检查名称和勾选。</li>
+<li><strong>看插入结果。</strong> 确认入库后，打开「铁路标识 → 插入标识」，在「发光标识」或「不发光标识」中找到两个新名称，各试插一块，核对尺寸、文字和箭头方向。</li>
+</ol>
+</main><footer><span>RailStudio 预览版　2.3.2</span><span>确认后从「铁路标识 → 插入标识」调用</span><b>03 / 04</b></footer></article><article id="s4"><main><header><strong>XYD 工具集　/　铁路标识　/　制作图库</strong><span>可选 · 先于入库操作</span></header><h1><em>04</em>只含两块标识的独立图库</h1><p><strong>只有要得到独立文件时才做这一步。</strong> 当前预览版同时使用一份本机自建图库，首次入库会自动创建。新建 CDR 或更改图块名都不会自动创建第二份图库。内置标识始终由插件提供，不会被复制进这份新文件。</p>
+<p><strong>先检查本机图库</strong></p>
+<p>在「制作图库」底部点「查看图库目录」。当前使用的文件名为 <code>我的铁路图库.xydrail</code>，目录为 <code>%LOCALAPPDATA%\XYDSignTool\Rail</code>。这一步应在开始标注前做，避免关闭窗口后丢失草稿。</p>
+<table>
+<thead>
+<tr>
+<th>目录里的情况</th>
+<th>先怎么做</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>没有「我的铁路图库.xydrail」</td>
+<td>直接按方法一或二，仅将两块新牌入库。首次确认后生成的文件就是新图库。</td>
+</tr>
+<tr>
+<td>已有文件，只想加入原库</td>
+<td>保持原文件不动，直接按方法一或二操作。</td>
+</tr>
+<tr>
+<td>已有文件，要另做一份只含两块牌的库</td>
+<td>按下面的步骤先备份、再临时切换。预览版没有「另存图库」按钮。</td>
+</tr>
+</tbody>
+</table><figure><b>操作顺序</b>　先备份原库　→　临时改名　→　仅导入两块　→　复制新库　→　恢复原库</figure>
+<p><strong>已有图库时，怎样单独做一个项目库</strong></p>
+<ol>
+<li><strong>保留原库。</strong> 记下图库目录，关闭所有 CAD 和天正窗口。把原图库及同名的 <code>.bak</code> 备份文件（如有）复制到独立备份目录，核对副本存在且大小一致。开启资源管理器的「文件扩展名」显示。</li>
+<li><strong>临时停用原库。</strong> 将原目录中的「我的铁路图库.xydrail」改名为「原图库-暂存.xydrail」。暂存名已经存在时另取唯一名称。保留原文件，不要删除或覆盖。</li>
+<li><strong>制作新库。</strong> 重新打开 CAD，按方法一或二只勾那两幅，使用两个全新图块名入库。试插确认后关闭 CAD 和天正。此时新生成的「我的铁路图库.xydrail」只包含这次入库的标识和所选素材。</li>
+<li><strong>归档并恢复。</strong> 把新文件复制到项目目录，命名为「南站新增两块.xydrail」。核对副本后，将原目录里刚生成的文件改成另一个未用过的名字，再把「原图库-暂存.xydrail」改回「我的铁路图库.xydrail」。重开 CAD，确认原库可用。</li>
+</ol>
+<p>如果希望两块新牌也出现在原库中，恢复后点「制作图库 → 合并图库」，选择项目目录里的 <code>.xydrail</code> 文件。合并会跳过同名或同编号的标识。只想单独存档时无需合并。</p>
+</main><footer><span>RailStudio 预览版　2.3.2</span><span>先处理原库，再回到第 1 页或第 2 页选图</span><b>04 / 04</b></footer></article></body></html>

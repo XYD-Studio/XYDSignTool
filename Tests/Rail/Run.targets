@@ -1,9 +1,11 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <ItemGroup>
         <Compile Include="$(MSBuildThisFileDirectory)Run.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)StudioTest.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Library.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Proof.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Fonts.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Adjust.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Recovery.cs" />
     </ItemGroup>
 </Project>

@@ -19,11 +19,11 @@ public class RailTest
     }
     static void Add(Database db,int tint){
         Run(db,d=>{
-            var models=Enumerable.Range(0,3).Select(k=>new Sign(k){Tint=tint>0}).ToArray();
+            var models=Enumerable.Range(0,3).Select(k=>new Sign(k,false,true){Tint=tint>0}).ToArray();
             var defs=d.Prepare(models);
             foreach(var s in models){
                 var id=defs[s.Key];
-                for(int i=0;i<Sign.States[s.Kind].Length;i++){
+                for(int i=0;i<s.Pages.Length;i++){
                     s.Id=ObjectId.Null;s.State=i;
                     if(s.Kind==0&&i>=6)s.Size[0]=1500;
                     double x=new double[]{0,5900,14500}[s.Kind];

@@ -60,14 +60,14 @@ namespace XYDSignTool.Rail
                 return f.Confirm()?b.SelectedIndex:-1;
             }
         }
-        internal static int ChooseSign()
+        internal static int ChooseSign(StudioLibrary library=null)
         {
             using(var f=new RailDialog("插入铁路标识","下一步")){
-                var selected=f.SignRows();
+                var selected=f.SignRows(library);
                 return f.Confirm()?selected():-1;
             }
         }
-        internal Func<int> SignRows()
+        internal Func<int> SignRows(StudioLibrary library=null)
         {
             ClientSize=new Size(578,176);
             var type=SelectRow("标识分类",new[]{"发光标识","不发光标识"},-1);
@@ -76,7 +76,10 @@ namespace XYDSignTool.Rail
             int[] ids=null;
             type.SelectedIndexChanged+=(sender,e)=>{
                 ids=Sign.Kinds(type.SelectedIndex);
-                sign.Items.Clear();sign.Items.AddRange(ids.Select(i=>Sign.Names[i]).ToArray());
+                if(library!=null)ids=ids.Concat(library.Templates.Select((v,i)=>new{v,i})
+                    .Where(x=>x.v.Base<0&&x.v.Unlit==(type.SelectedIndex==1)).Select(x=>Sign.Names.Length+x.i)).ToArray();
+                sign.Items.Clear();sign.Items.AddRange(ids.Select(i=>i<Sign.Names.Length?Sign.Names[i]:
+                    library.Templates[i-Sign.Names.Length].Name+"　[自制]").ToArray());
                 sign.SelectedIndex=0;
             };
             sign.SelectedIndexChanged+=(sender,e)=>ok.Enabled=sign.SelectedIndex>=0;
@@ -114,11 +117,65 @@ namespace XYDSignTool.Rail
                 return true;
             }
         }
-        internal static bool Edit(Sign s,bool insert)
+        static readonly string[] Compass={"无箭头","↑ 向上","↗ 右上","→ 向右","↘ 右下","↓ 向下","↙ 左下","← 向左","↖ 左上"};
+        static ComboBox DirectionBox(string title,string[] choices,int value,int width){
+            var b=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=width,AccessibleName=title};
+            b.Items.AddRange(choices);b.SelectedIndex=value;return b;
+        }
+        void DirectionRows(Sign s,string key){
+            var parts=s.Routes[key].ToCharArray();
+            bool hasArrow=parts[0]!='9',hasIcon=parts[1]!='9',canMove=parts[2]!='9';
+            string section=key[2]=='L'?"左侧":key[2]=='R'?"右侧":"主牌";
+            var arrow=DirectionBox(section+"箭头方向",Compass,hasArrow?parts[0]-'0':0,101);
+            var icon=DirectionBox(section+"图标朝向",new[]{"↑ 向上","→ 向右","↓ 向下","← 向左"},hasIcon?(parts[1]-'1')/2:0,103);
+            var edge=DirectionBox(section+"箭头位置",new[]{"箭头居左","箭头居右"},canMove?parts[2]-'1':0,111);
+            bool number=s.Kind==58||s.Kind==22||s.Kind==59&&key[2]=='R';
+            var order=DirectionBox(section+"图文排列",number?new[]{"编号在前","站台在前"}:
+                new[]{"图标在前","文字在前"},parts[3]=='2'?1:0,111);
+            var line=new List<Control>{Caption(section+"方向",76)};
+            if(hasArrow){line.Add(Caption("箭头",38));line.Add(arrow);}
+            if(hasIcon){line.Add(Caption("图标",38));line.Add(icon);}
+            if(!hasArrow&&parts[3]!='9')line.Add(order);
+            Row(line.ToArray());
+            if(canMove){
+                var second=new List<Control>{Caption(section+"排列",76),edge};
+                if(number||hasIcon)second.Add(order);
+                Row(second.ToArray());
+            }
+            void Save(){
+                if(hasArrow)parts[0]=(char)('0'+arrow.SelectedIndex);
+                if(hasIcon)parts[1]=(char)('1'+2*icon.SelectedIndex);
+                if(canMove)parts[2]=(char)('1'+edge.SelectedIndex);
+                if(parts[3]!='9')parts[3]=(char)('1'+order.SelectedIndex);
+                edge.Enabled=arrow.SelectedIndex>0;
+                s.Routes[key]=new string(parts);
+            }
+            arrow.SelectedIndexChanged+=(sender,e)=>{
+                int a=arrow.SelectedIndex;
+                if(a!=0){
+                    bool right=a>=2&&a<=4;
+                    if(a==1||a==5)right=key[2]=='R'&&s.Kind!=59;
+                    edge.SelectedIndex=right?1:0;
+                    if(!number)order.SelectedIndex=right?1:0;
+                    if(hasIcon)icon.SelectedIndex=a==1?0:a==5?2:right?1:3;
+                }
+                Save();
+            };
+            icon.SelectedIndexChanged+=(sender,e)=>Save();
+            edge.SelectedIndexChanged+=(sender,e)=>Save();
+            order.SelectedIndexChanged+=(sender,e)=>Save();
+            Save();
+        }
+        internal static bool Edit(Sign s,bool insert,Drawing drawing=null)
         {
-            using(var f=new RailDialog(Sign.Names[s.Kind]+(s.OldGuide?" · 旧版双编号":""),insert?"指定插入点":"应用修改")){
+            using(var f=new RailDialog(s.Title+(s.OldGuide?" · 旧版双编号":""),insert?"指定插入点":"应用修改")){
                 var state=f.SelectRow("标识状态",s.Pages,s.State);
-                f.Row(Caption(s.Screen?"宽高对应单块静态牌，屏幕尺寸可单独设置（毫米）":s.Mode=="split"?"填写总宽度，两块牌各占一半（毫米）":"尺寸以毫米计。图文比例 100 表示自动适配。",510));
+                state.Enabled=!s.Ordinary;
+                if(s.Routes.Count>0||s.Mask!=0){
+                    f.ClientSize=new Size(578,Math.Max(494,Math.Min(760,Screen.PrimaryScreen.WorkingArea.Height-110)));
+                    f.Row(Caption("选择方向会联动排列，随后可单独调整。已转曲文字修改后自动重新转曲。",512));
+                }
+                f.Row(Caption(s.Kind==21&&!s.Previous?"带时钟版式中，屏宽也用于设置无屏组合的时钟区域宽度（毫米）":s.Screen?"宽高对应单块静态牌，屏幕尺寸可单独设置（毫米）":s.Kind==60?"单牌填牌宽，组合填总宽度，两侧各占一半（毫米）":s.Mode=="split"?"填写总宽度，两块牌各占一半（毫米）":"尺寸以毫米计。图文比例 100 表示自动适配。",510));
                 var fields=new Dictionary<int,TextBox>();
                 foreach(int i in s.Dims)fields.Add(i,new TextBox{Width=112,Text=Sign.F(s.Size[i])});
                 f.Row(Caption(Sign.Tags[0]),fields[0],Caption(Sign.Tags[1]),fields[1]);
@@ -145,19 +202,51 @@ namespace XYDSignTool.Rail
                 var solo=new CheckBox{Text="当前状态文字独立",Width=200,Checked=s.Independent(s.State)};
                 if(s.Map.Length>0&&s.Pages.Length>1)f.Row(solo,Caption("取消勾选后沿用其他共用状态的文字",300));
                 var words=new Dictionary<int,TextBox>();
+                if(s.Ordinary)solo.Enabled=false;
+                CheckBox restore=null;
+                if(s.Mask!=0&&s.EditableSlots.Any(s.Outlined)){
+                    restore=new CheckBox{Text="恢复为可编辑文字，保留文字供继续设计（需要相应字体）",AutoSize=true};
+                    f.Row(restore);
+
+                }
+                if(!s.Ordinary&&drawing!=null){
+                    var save=new Button{Width=150,Height=29,Text="另存为状态…"};
+                    f.Row(save,Caption("保存到独立图库，已有图纸保持原版。",324));
+                    save.Click+=(sender,e)=>{
+                        try{
+                            SaveWords();
+                            var copy=StudioCopy.Current(drawing,s,false);
+                            StudioArtwork.Resize(copy,double.Parse(fields[0].Text,CultureInfo.InvariantCulture),double.Parse(fields[1].Text,CultureInfo.InvariantCulture));
+                            if(SavePlateDialog.Save(f,StudioLibrary.Open(),copy,true,s.Standalone?-1:s.Kind,s.Custom?.Id))
+                                MessageBox.Show(f,"状态已入库。可从「插入标识」选择新状态，已有图块可在下次编辑时升级。");
+                        }catch(System.Exception ex){MessageBox.Show(f,ex.Message);}
+                    };
+                }
                 int fixedRows=f.rows.Controls.Count;
                 Action display=()=>{
                     while(f.rows.Controls.Count>fixedRows)f.rows.Controls[fixedRows].Dispose();
                     words.Clear();
+                    foreach(string key in s.ForPage(s.State))f.DirectionRows(s,key);
+                    if(s.CurrentPlate!=null)foreach(var p in s.CurrentPlate.Parts.Where(q=>q.IsArt&&(q.Rotate||q.Type==PartType.Arrow))){
+                        var angle=new NumericUpDown{Minimum=-3600,Maximum=3600,DecimalPlaces=1,Increment=45,Value=(decimal)s.Angle(p),Width=100};
+                        angle.ValueChanged+=(a,b)=>s.Angles[p.Id]=(double)angle.Value;
+                        var show=new CheckBox{Text="显示箭头",Checked=s.Visible(p),Visible=p.Type==PartType.Arrow,Width=92};
+                        angle.Enabled=p.Rotate&&show.Checked;
+                        show.CheckedChanged+=(a,b)=>{
+                            if(show.Checked)s.HiddenArrows.Remove(p.Id);else s.HiddenArrows.Add(p.Id);
+                            angle.Enabled=p.Rotate&&show.Checked;
+                        };
+                        f.Row(Caption(p.Name.Length>0?p.Name:p.Label,160),angle,Caption(p.Rotate?"顺时针 °":"方向锁定",95),show);
+                    }
                     foreach(var i in s.Indices.Where(i=>s.Page(i)==s.State)){
-                        var box=new TextBox{Width=308,Text=s.Text[i],ReadOnly=s.Outlined(i),MaxLength=240};
+                        var box=new TextBox{Width=308,Text=s.Text[i],ReadOnly=false,MaxLength=240};
                         words.Add(i,box);f.Row(Caption(s.Map[i][1]),box,Caption(s.Outlined(i)?"已转曲":"",76));
                     }
                 };
                 void SaveWords(){
                     if(s.Independent(s.State)!=solo.Checked)s.Sync(s.State,solo.Checked);
                     foreach(var item in words)if(!item.Value.ReadOnly&&item.Value.Modified)
-                        s.Edit(item.Key,item.Value.Text,false);
+                        s.Edit(item.Key,item.Value.Text,false,true);
                 }
                 bool loading=false;
                 state.SelectedIndexChanged+=(sender,e)=>{
@@ -166,7 +255,7 @@ namespace XYDSignTool.Rail
                     try{
                         SaveWords();
                         s.ChangeState(state.SelectedIndex);solo.Checked=s.Independent(s.State);
-                        if(s.Variable)foreach(int idx in new[]{0,1})if(!fields[idx].Modified)fields[idx].Text=Sign.F(s.Size[idx]);
+                        if(s.Variable)foreach(int idx in s.Dims.Where(i=>i<4))if(!fields[idx].Modified)fields[idx].Text=Sign.F(s.Size[idx]);
                         if(insert&&!s.Variable&&!fields[0].Modified){s.DefaultDimensions();fields[0].Text=Sign.F(s.Size[0]);}
                         display();
                     }catch(System.Exception ex){MessageBox.Show(f,ex.Message);state.SelectedIndex=s.State;}
@@ -178,6 +267,7 @@ namespace XYDSignTool.Rail
                         foreach(var item in fields)s.Size[item.Key]=double.Parse(item.Value.Text.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture);
                         if(s.Mode=="round")s.Radius=double.Parse(radius.Text.Trim(),CultureInfo.InvariantCulture);
                         s.Validate();s.Tint=tint.Checked;s.Wipe=wipe.Checked;SaveWords();
+                        if(restore!=null&&restore.Checked)s.Restore();
                     }catch(System.Exception ex){e.Cancel=true;MessageBox.Show(f,ex.Message);}
                 };
                 display();return f.Confirm();
@@ -200,12 +290,12 @@ namespace XYDSignTool.Rail
                 Row(b,tag,value);items.Add(i,b);
             }
             group=new CheckBox{Text="本实例所有状态和文字（包括独立状态）",AutoSize=true};
-            Row(group);
+            if(!s.Ordinary)Row(group);
             return items;
         }
         internal static bool Curve(Sign s)
         {
-            using(var f=new RailDialog(Sign.Names[s.Kind]+"  ·  选中文字转曲","转为填充")){
+            using(var f=new RailDialog(s.Title+"  ·  选中文字转曲","转为填充")){
                 var items=f.CurveRows(s,out var group);
                 if(items.Count==0)return true;
                 if(!f.Confirm())return false;
@@ -217,10 +307,10 @@ namespace XYDSignTool.Rail
         internal static bool Fonts(Sign s,List<Sign> targets,int scope,out string cn,out string en,out string source)
         {
             cn=en=source=null;
-            string title=scope==0?Sign.Names[s.Kind]:scope==1?"框选标识":"全图标识";
+            string title=scope==0?s.Title:scope==1?"框选标识":"全图标识";
             using(var f=new RailDialog("标识字体 · "+title,"应用并重排")){
                 f.ClientSize=new Size(578,scope==0?238:307);
-                var used=targets.SelectMany(t=>new[]{false,true}.Where(t.HasLive).Select(english=>Sign.Family(english?t.En:t.Cn)))
+                var used=targets.SelectMany(t=>t.Indices.Where(i=>!t.Outlined(i)).Select(i=>Sign.Family(t.Face(i))))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n=>n).ToArray();
                 string[] names;
                 using(var coll=new System.Drawing.Text.InstalledFontCollection())
