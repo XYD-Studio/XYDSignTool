@@ -101,17 +101,17 @@ namespace XYDSignTool.Rail
             if(c.Index>=0&&!sign.Outlined(c.Index)){
                 c.Point(0,0,out double x,out double y);var tag=sign.Map[c.Index][1];
                 Studio.Check(c.Text,tag,240);
-                yield return Entity("ATTDEF",Color(c.Part.Color)+T(100,"AcDbText")+XY(x,y)+T(30,0)+T(40,c.Cap)+T(1,c.Text)+
+                yield return Entity("ATTDEF",Color(c.Paint(c.Part.Color))+T(100,"AcDbText")+XY(x,y)+T(30,0)+T(40,c.Cap)+T(1,c.Text)+
                     T(41,c.WidthFactor)+T(50,c.Angle*180/Math.PI)+T(7,c.Part.Type==PartType.Chinese?Sign.Chinese:Sign.English)+
-                    T(100,"AcDbAttributeDefinition")+T(280,0)+T(3,tag)+T(2,tag)+T(70,8)+T(280,1),hidden);
-                yield break;
+                    T(100,"AcDbAttributeDefinition")+T(280,0)+T(3,tag)+T(2,tag)+T(70,c.Composed?9:8)+T(280,1),hidden);
+                if(!c.Composed)yield break;
             }
             foreach(var ink in c.Ink){
                 if(!sign.Tint&&c.Part.Type==PartType.Background)continue;
                 var rings=ink.Paths.Where(x=>x.Length>=(ink.Fill?6:4)).ToList();
                 if(rings.Count==0)continue;
                 var body=new StringBuilder();
-                string color=Color(ink.Color,c.Part.Type==PartType.Background);
+                string color=Color(c.Paint(ink.Color),c.Part.Type==PartType.Background);
                 if(ink.Fill)body.Append(color+T(100,"AcDbHatch")+XY(0,0)+T(30,0)+T(210,0)+T(220,0)+T(230,1)+T(2,"SOLID")+T(70,1)+T(71,0)+T(91,rings.Count));
                 foreach(var pts in rings){
                     if(ink.Fill)body.Append(T(92,2)+T(72,0)+T(73,1)+T(93,pts.Length/2));
@@ -132,11 +132,12 @@ namespace XYDSignTool.Rail
         }
         // The native rectangles of a split, rounded or borderless sign may have
         // different corner indices. Give added layouts their own centre-based frame.
-        void Stretch(string handle,bool solid){
+        void Stretch(string handle,bool solid,bool top=true,bool bottom=true,bool left=true,bool right=true){
             foreach(bool horizontal in new[]{true,false}){
                 var axis=records.First(r=>r.Type=="BLOCKLINEARPARAMETER"&&r.Get(300)==Sign.Props[horizontal?0:1]);
                 string param=axis.Get(90);
                 foreach(bool far in new[]{true,false}){
+                    if(!(horizontal?(far?right:left):(far?top:bottom)))continue;
                     var act=records.First(r=>r.Type=="BLOCKSTRETCHACTION"&&r.Get(92)==param&&r.Get(301)==(far?"EndXDelta":"BaseXDelta")&&r.Get(140)!="0");
                     Attach(act,new List<string>{handle});
                     int[] corners=horizontal?(far?new[]{1,2}:new[]{0,3}):(far?new[]{2,3}:new[]{0,1});
@@ -181,6 +182,26 @@ namespace XYDSignTool.Rail
                     }
                 }
                 var layout=StudioLayout.Compute(sign,p,sign.Size[0],sign.Size[1]);
+                if(p.Double&&(!p.Original||p.Standard)){
+                    double x=width*.5,y=height*.5;
+                    double pos=layout.DividerOffset;
+                    string Rect(double x1,double y1,double x2,double y2,int color){
+                        string h=Entity("SOLID",Color(color)+T(100,"AcDbTrace")+XY(x1,y1)+T(30,0)+
+                            T(11,x2)+T(21,y1)+T(31,0)+T(12,x1)+T(22,y2)+T(32,0)+T(13,x2)+T(23,y2)+T(33,0),hidden,false);
+                        ids.Add(h);return h;
+                    }
+                    if(sign.Tint&&p.Paper(1)!=p.Color){
+                        if(p.Columns)Stretch(Rect(pos,-y,x,y,p.Paper(1)),true,left:false);
+                        else Stretch(Rect(-x,-y,x,pos,p.Paper(1)),true,top:false);
+                    }
+                    if(p.Divider>0){
+                        bool full=p.DividerLength==0;
+                        double half=full?(p.Columns?y:x):p.RuleLength(sign.Size[p.Columns?1:0])*.5;
+                        double u=pos-p.Divider*.5,v=pos+p.Divider*.5;
+                        string rule=p.Columns?Rect(u,-half,v,half,p.RuleColor):Rect(-half,u,half,v,p.RuleColor);
+                        if(full)Stretch(rule,true,p.Columns,p.Columns,!p.Columns,!p.Columns);
+                    }
+                }
                 foreach(var c in layout.Items.OrderBy(x=>x.Part.Type==PartType.Background?0:1))ids.AddRange(Draw(c,hidden));
                 states.Append(T(303,(++page).ToString("00")+" "+p.Name)+T(94,ids.Count)+Many(332,ids)+T(95,initial.Many(333).Length)+Many(333,initial.Many(333)));
             }

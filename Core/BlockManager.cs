@@ -135,9 +135,6 @@ namespace XYDSignTool
                     using (Transaction tr = db.TransactionManager.StartTransaction())
                     {
                         ObjectId insertionLayer = ObjectId.Null;
-                        if (libraryBlock.Found)
-                            insertionLayer = ResolveInsertionLayer(db, tr, libraryBlock);
-
                         // 自定义图块按同名提示结果导入或保留现有定义。
                         if (isolated)
                             blockId = FrameUpgrade.Import(db, libraryBlock.LibraryPath, blockName);
@@ -165,6 +162,9 @@ namespace XYDSignTool
                             blockId = blocks[blockName];
                         }
 
+                        // Clone dependencies first. Only fetch a separate layer if the block did not bring it over.
+                        if (libraryBlock.Found)
+                            insertionLayer = ResolveInsertionLayer(db, tr, libraryBlock);
                         var placement = signState != null || titlePaper != null
                             ? ed.CurrentUserCoordinateSystem : Matrix3d.Identity;
                         AppendLibraryBlock(db, tr, point.Value, placement, blockId, insertionLayer, blockName,
@@ -366,6 +366,7 @@ namespace XYDSignTool
             using (var source = new Database(false, true))
             {
                 source.ReadDwgFile(libraryBlock.LibraryPath, FileShare.Read, true, "");
+                source.CloseInput(true);
                 using (Transaction sourceTr = source.TransactionManager.StartTransaction())
                 {
                     var sourceLayers = (LayerTable)sourceTr.GetObject(source.LayerTableId, OpenMode.ForRead);
@@ -373,6 +374,7 @@ namespace XYDSignTool
                         throw new InvalidOperationException($"图库中找不到插入图层 [{name}]。");
 
                     ObjectId sourceLayer = sourceLayers[name];
+                    sourceTr.Commit();
                     using (var mapping = new IdMapping())
                     {
                         source.WblockCloneObjects(new ObjectIdCollection { sourceLayer }, target.LayerTableId,
@@ -411,16 +413,17 @@ namespace XYDSignTool
                             return false;
                         }
 
-                        var sourceDefinition = (BlockTableRecord)extTr.GetObject(resolvedId, OpenMode.ForWrite);
-                        if (sourceDefinition.Name != blockName) sourceDefinition.Name = blockName;
+                        var sourceDefinition = (BlockTableRecord)extTr.GetObject(resolvedId, OpenMode.ForRead);
+                        if (sourceDefinition.Name != blockName) { sourceDefinition.UpgradeOpen(); sourceDefinition.Name = blockName; }
                         ObjectIdCollection ids = new ObjectIdCollection { resolvedId };
                         using (var mapping = new IdMapping())
                         {
                             if (preserveTargetLayers && cloneMode == DuplicateRecordCloning.Replace)
                                 MapExistingLayers(extDb, extTr, targetDb, mapping);
-                            targetDb.WblockCloneObjects(ids, targetDb.BlockTableId, mapping, cloneMode, false);
+                            extTr.Commit();
+                            extDb.CloseInput(true);
+                            extDb.WblockCloneObjects(ids, targetDb.BlockTableId, mapping, cloneMode, false);
                         }
-                        extTr.Commit();
                     }
                 }
                 return true;

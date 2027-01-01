@@ -221,49 +221,6 @@ namespace XYDSignTool
                 CreateButton("CDR 简化", "XYD_CDRSIMPLIFY ", "cdrsimplify", "CDR 曲线简化"),
                 CreateButton("批量嵌图", "XYD_BATCHOLE ", "embedimage"));
 
-            RibbonPanelSource rail = CreatePanel(tab, "铁路标识");
-            AddCompactColumn(rail,
-                CreateButton("插入标识", "XYD_RAIL_INSERT ", "block"),
-                CreateButton("编辑标识", "XYD_RAIL_EDIT ", "edit"),
-                CreateButton("标识字体", "XYD_RAIL_FONT ", "replacetext"));
-            AddCompactColumn(rail,
-                CreateButton("自由编辑", "XYD_RAIL_FREE ", "edit", "自由编排多组、双层指引，或复制已有标识"),
-                CreateButton("制作图库", "XYD_RAIL_MAKE ", "cdrimport", "从 CDR 批量制作铁路标识、追加状态和更新图稿"),
-                CreateButton("插入全套", "XYD_RAIL_LIBRARY ", "block"));
-            AddCompactColumn(rail,
-                CreateButton("选中加底", "XYD_RAIL_BG ", "setcolor"),
-                CreateButton("选中去底", "XYD_RAIL_NOBG ", "plfill"),
-                CreateButton("选中转曲", "XYD_RAIL_CURVE ", "cdrsimplify"));
-            AddCompactColumn(rail,
-                CreateButton("选中加遮罩", "XYD_RAIL_WIPE ", "plfill"),
-                CreateButton("选中去遮罩", "XYD_RAIL_NOWIPE ", "edit"),
-                CreateButton("恢复文字", "XYD_RAIL_RESTORE ", "edit"));
-            AddCompactColumn(rail,
-                CreateButton("全图加底", "XYD_RAIL_BGALL ", "setcolor"),
-                CreateButton("全图去底", "XYD_RAIL_NOBGALL ", "plfill"),
-                CreateButton("刷新标识", "XYD_RAIL_REFRESH ", "scale"));
-            AddCompactColumn(rail,
-                CreateButton("全图加遮罩", "XYD_RAIL_WIPEALL ", "plfill"),
-                CreateButton("全图去遮罩", "XYD_RAIL_NOWIPEALL ", "edit"));
-            AddCompactColumn(rail,
-                CreateButton("转曲另存", "XYD_RAIL_OUT ", "dir"),
-                CreateButton("转曲天正", "XYD_RAIL_T3 ", "batchprint"),
-                CreateButton("最终态天正", "XYD_RAIL_FINALT3 ", "batchprint", "只交付当前状态的转曲普通块，再调用天正整图导出"));
-
-            RibbonPanelSource draw = CreatePanel(tab, "绘图与文字");
-            AddCompactColumn(draw,
-                CreateButton("曲线转 PL", "XYD_LINE2PL ", "linelen"),
-                CreateButton("PL 打断", "XYD_PLBREAK ", "plbreak"),
-                CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"));
-            AddCompactColumn(draw,
-                CreateButton("批量旋转", "XYD_MRO ", "rotate"),
-                CreateButton("批量缩放", "XYD_MSCALE ", "scale"),
-                CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
-            AddCompactColumn(draw,
-                CreateButton("查找字段", "XYD_FINDTEXT ", "findtext", "批量查字段"),
-                CreateButton("文本替换", "XYD_REPLACETEXT ", "replacetext", "批量文本替换"),
-                CreateButton("自动排号", "XYD_AUTONUMBER ", "autonumber"));
-
             RibbonPanelSource panelSign = CreatePanel(tab, "清单算量");
             AddCompactColumn(panelSign,
                 CreateButton("清单中心", "XYD_SIGN_CENTER ", "table", "标识清单中心"),
@@ -283,6 +240,46 @@ namespace XYDSignTool
                 CreateButton("图框识别", "XYD_TITLEBLOCK_RULES ", "edit"),
                 CreateButton("目录中心", "XYD_DIRECTORY ", "table", "图纸目录中心"),
                 CreateButton("批量出图", "XYD_BATCHPRINT ", "batchprint"));
+
+            RibbonPanelSource rail = CreatePanel(tab, "铁路标识");
+            AddCompactColumn(rail,
+                CreateButton("插入标识", "XYD_RAIL_INSERT ", "block"),
+                CreateButton("编辑标识", "XYD_RAIL_EDIT ", "edit"),
+                CreateButton("标识字体", "XYD_RAIL_FONT ", "replacetext"));
+            AddCompactColumn(rail,
+                CreateButton("自由编辑", "XYD_RAIL_FREE ", "edit", "选中一个铁路标识后原位编辑，未选中时新建。支持横竖排版及分栏"),
+                CreateButton("制作图库", "XYD_RAIL_MAKE ", "cdrimport", "从 CDR 批量制作铁路标识、追加状态和更新图稿"),
+                CreateButton("插入全套", "XYD_RAIL_LIBRARY ", "block"));
+            AddCompactColumn(rail,
+                CreateButton("选中加底", "XYD_RAIL_BG ", "setcolor"),
+                CreateButton("选中去底", "XYD_RAIL_NOBG ", "plfill"),
+                CreateButton("选中转曲", "XYD_RAIL_CURVE ", "cdrsimplify"));
+            AddCompactColumn(rail,
+                CreateButton("选中加遮罩", "XYD_RAIL_WIPE ", "plfill"),
+                CreateButton("选中去遮罩", "XYD_RAIL_NOWIPE ", "edit"),
+                CreateButton("恢复文字", "XYD_RAIL_RESTORE ", "edit"));
+            AddCompactColumn(rail,
+                CreateButton("全图加底", "XYD_RAIL_BGALL ", "setcolor"),
+                CreateButton("全图去底", "XYD_RAIL_NOBGALL ", "plfill"),
+                CreateButton("刷新标识", "XYD_RAIL_REFRESH ", "scale"));
+            AddCompactColumn(rail,
+                CreateButton("全图加遮罩", "XYD_RAIL_WIPEALL ", "plfill"),
+                CreateButton("全图去遮罩", "XYD_RAIL_NOWIPEALL ", "edit"),
+                CreateButton("转曲导出", "XYD_RAIL_EXPORT ", "dir", "选择转曲或最终态，另存副本或调用天正导出"));
+
+            RibbonPanelSource draw = CreatePanel(tab, "绘图与文字");
+            AddCompactColumn(draw,
+                CreateButton("曲线转 PL", "XYD_LINE2PL ", "linelen"),
+                CreateButton("PL 打断", "XYD_PLBREAK ", "plbreak"),
+                CreateButton("PL 转填充", "XYD_PL2HATCH ", "plfill"));
+            AddCompactColumn(draw,
+                CreateButton("批量旋转", "XYD_MRO ", "rotate"),
+                CreateButton("批量缩放", "XYD_MSCALE ", "scale"),
+                CreateButton("批量改色", "XYD_SETCOLOR ", "setcolor"));
+            AddCompactColumn(draw,
+                CreateButton("查找字段", "XYD_FINDTEXT ", "findtext", "批量查字段"),
+                CreateButton("文本替换", "XYD_REPLACETEXT ", "replacetext", "批量文本替换"),
+                CreateButton("自动排号", "XYD_AUTONUMBER ", "autonumber"));
 
             RibbonPanelSource panelStat = CreatePanel(tab, "统计与辅助");
             AddCompactColumn(panelStat,

@@ -15,7 +15,7 @@ namespace XYDSignTool.Rail
         {
             var blocks=d.Get<BlockTable>(d.Db.BlockTableId);
             string name;
-            do{name=sign.Title+"_"+(++serial).ToString("000");}while(blocks.Has(name));
+            do{name=sign.Title+"_"+Guid.NewGuid().ToString("N").Substring(0,12)+"_"+(++serial).ToString("000");}while(blocks.Has(name));
             Drawing.Write(blocks);
             var frozen=new BlockTableRecord{Name=name,Units=UnitsValue.Millimeters,
                 Explodable=false,BlockScaling=BlockScaling.Uniform};

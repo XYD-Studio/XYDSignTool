@@ -69,18 +69,27 @@ namespace XYDSignTool.Rail
         }
         internal Func<int> SignRows(StudioLibrary library=null)
         {
-            ClientSize=new Size(578,176);
+            ClientSize=new Size(578,library==null?176:231);
+            var source=Caption(library?.Label??"",344);
+            var browse=StudioWindow.B("选择图库…",144,()=>{});
+            if(library!=null)Row(source,browse);
             var type=SelectRow("标识分类",new[]{"发光标识","不发光标识"},-1);
             var sign=SelectRow("图块名称",new string[0],-1);
             sign.MaxDropDownItems=16;sign.IntegralHeight=true;
             int[] ids=null;
-            type.SelectedIndexChanged+=(sender,e)=>{
+            void RefreshKinds(){
                 ids=Sign.Kinds(type.SelectedIndex);
                 if(library!=null)ids=ids.Concat(library.Templates.Select((v,i)=>new{v,i})
                     .Where(x=>x.v.Base<0&&x.v.Unlit==(type.SelectedIndex==1)).Select(x=>Sign.Names.Length+x.i)).ToArray();
                 sign.Items.Clear();sign.Items.AddRange(ids.Select(i=>i<Sign.Names.Length?Sign.Names[i]:
                     library.Templates[i-Sign.Names.Length].Name+"　[自制]").ToArray());
                 sign.SelectedIndex=0;
+            }
+            type.SelectedIndexChanged+=(sender,e)=>RefreshKinds();
+            browse.Click+=(sender,e)=>{
+                try{
+                    if(library.Switch(this,false)){source.Text=library.Label;RefreshKinds();}
+                }catch(Exception ex){MessageBox.Show(this,ex.Message);}
             };
             sign.SelectedIndexChanged+=(sender,e)=>ok.Enabled=sign.SelectedIndex>=0;
             type.SelectedIndex=0;
@@ -168,7 +177,11 @@ namespace XYDSignTool.Rail
         }
         internal static bool Edit(Sign s,bool insert,Drawing drawing=null)
         {
-            using(var f=new RailDialog(s.Title+(s.OldGuide?" · 旧版双编号":""),insert?"指定插入点":"应用修改")){
+            using(var f=Editor(s,insert,drawing))return f.Confirm();
+        }
+        internal static RailDialog Editor(Sign s,bool insert,Drawing drawing=null){
+            var f=new RailDialog(s.Title+(s.OldGuide?" · 旧版双编号":""),insert?"指定插入点":"应用修改");
+            try{
                 var state=f.SelectRow("标识状态",s.Pages,s.State);
                 state.Enabled=!s.Ordinary;
                 if(s.Routes.Count>0||s.Mask!=0){
@@ -227,16 +240,23 @@ namespace XYDSignTool.Rail
                     while(f.rows.Controls.Count>fixedRows)f.rows.Controls[fixedRows].Dispose();
                     words.Clear();
                     foreach(string key in s.ForPage(s.State))f.DirectionRows(s,key);
-                    if(s.CurrentPlate!=null)foreach(var p in s.CurrentPlate.Parts.Where(q=>q.IsArt&&(q.Rotate||q.Type==PartType.Arrow))){
-                        var angle=new NumericUpDown{Minimum=-3600,Maximum=3600,DecimalPlaces=1,Increment=45,Value=(decimal)s.Angle(p),Width=100};
+                    if(s.CurrentPlate!=null)foreach(var p in s.CurrentPlate.Parts.Where(q=>q.IsArt)){
+                        var angle=new NumericUpDown{Minimum=-3600,Maximum=3600,DecimalPlaces=1,Increment=45,Value=(decimal)s.Angle(p),Width=74};
                         angle.ValueChanged+=(a,b)=>s.Angles[p.Id]=(double)angle.Value;
-                        var show=new CheckBox{Text="显示箭头",Checked=s.Visible(p),Visible=p.Type==PartType.Arrow,Width=92};
+                        var show=new CheckBox{Text="显示",Checked=s.Visible(p),Visible=p.Type==PartType.Arrow,Width=54};
+                        var flipX=StudioWindow.Flag("左右镜像",p.MirrorX);
+                        var flipY=StudioWindow.Flag("上下镜像",p.MirrorY);
+                        flipX.CheckedChanged+=(a,b)=>p.MirrorX=flipX.Checked;
+                        flipY.CheckedChanged+=(a,b)=>p.MirrorY=flipY.Checked;
+                        flipX.Enabled=flipY.Enabled=show.Checked;
                         angle.Enabled=p.Rotate&&show.Checked;
                         show.CheckedChanged+=(a,b)=>{
                             if(show.Checked)s.HiddenArrows.Remove(p.Id);else s.HiddenArrows.Add(p.Id);
+                            flipX.Enabled=flipY.Enabled=show.Checked;
                             angle.Enabled=p.Rotate&&show.Checked;
                         };
-                        f.Row(Caption(p.Name.Length>0?p.Name:p.Label,160),angle,Caption(p.Rotate?"顺时针 °":"方向锁定",95),show);
+                        var name=Caption(p.Name.Length>0?p.Name:p.Label,125);name.AutoEllipsis=true;
+                        f.Row(name,angle,Caption(p.Rotate?"顺时针 °":"锁定",63),flipX,flipY,show);
                     }
                     foreach(var i in s.Indices.Where(i=>s.Page(i)==s.State)){
                         var box=new TextBox{Width=308,Text=s.Text[i],ReadOnly=false,MaxLength=240};
@@ -248,6 +268,13 @@ namespace XYDSignTool.Rail
                     foreach(var item in words)if(!item.Value.ReadOnly&&item.Value.Modified)
                         s.Edit(item.Key,item.Value.Text,false,true);
                 }
+                Action pageChanged=null;
+                void ReadPreview(){
+                    foreach(var field in fields)s.Size[field.Key]=double.Parse(field.Value.Text.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture);
+                    if(s.Mode=="round")s.Radius=double.Parse(radius.Text.Trim(),CultureInfo.InvariantCulture);
+                    s.Tint=tint.Checked;s.Wipe=wipe.Checked;SaveWords();s.Validate();
+                    if(s.CurrentPlate!=null)StudioLayout.Compute(s,s.CurrentPlate,s.Size[0],s.Size[1]);
+                }
                 bool loading=false;
                 state.SelectedIndexChanged+=(sender,e)=>{
                     if(loading)return;
@@ -257,21 +284,21 @@ namespace XYDSignTool.Rail
                         s.ChangeState(state.SelectedIndex);solo.Checked=s.Independent(s.State);
                         if(s.Variable)foreach(int idx in s.Dims.Where(i=>i<4))if(!fields[idx].Modified)fields[idx].Text=Sign.F(s.Size[idx]);
                         if(insert&&!s.Variable&&!fields[0].Modified){s.DefaultDimensions();fields[0].Text=Sign.F(s.Size[0]);}
-                        display();
+                        display();pageChanged?.Invoke();
                     }catch(System.Exception ex){MessageBox.Show(f,ex.Message);state.SelectedIndex=s.State;}
                     finally{loading=false;}
                 };
                 f.FormClosing+=(sender,e)=>{
                     if(f.DialogResult!=DialogResult.OK)return;
                     try{
-                        foreach(var item in fields)s.Size[item.Key]=double.Parse(item.Value.Text.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture);
-                        if(s.Mode=="round")s.Radius=double.Parse(radius.Text.Trim(),CultureInfo.InvariantCulture);
-                        s.Validate();s.Tint=tint.Checked;s.Wipe=wipe.Checked;SaveWords();
+                        ReadPreview();
                         if(restore!=null&&restore.Checked)s.Restore();
                     }catch(System.Exception ex){e.Cancel=true;MessageBox.Show(f,ex.Message);}
                 };
-                display();return f.Confirm();
-            }
+                display();
+                RailPreview.Connect(f,f.rows,s,ReadPreview,action=>pageChanged=action);
+                return f;
+            }catch{f.Dispose();throw;}
         }
         internal Dictionary<int,CheckBox> CurveRows(Sign s,out CheckBox group)
         {

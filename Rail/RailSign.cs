@@ -54,7 +54,7 @@ namespace XYDSignTool.Rail
         internal static void BuildBase(Sign s,string name,string path){
             Check(RailBuild(s.TemplateIndex,s.Appearance,(long)(s.Mask&long.MaxValue),name,s.Cn,s.En,string.Concat(s.Lines.Take(s.BaseCount).Select(line=>line+"\n"))+s.Options+"\n"+s.RouteLines,path));
         }
-        internal static List<double[]> Rings(string family,string text,int flags)
+        internal static List<double[]> Rings(string family,string text,int flags=0)
         {
             var rings=new List<double[]>();
             Check(RailGlyph(family,text,flags,(n,p)=>{
@@ -113,9 +113,10 @@ namespace XYDSignTool.Rail
         internal static int[] Kinds(int category)=>Enumerable.Range(0,Names.Length).Where(k=>Modes[k][1]==category.ToString()).ToArray();
         internal string Mode=>Standalone?"studio":Modes[Kind][0];
         internal bool Fixed=>Mode=="fixed";
+        internal Proportions Ratios=new Proportions();
         internal double Radius=16;
         internal int WallColor=-1;
-        internal string Options=>F(Radius)+" "+WallColor+" "+F(Mode=="wall"?Size[0]/Size[1]*.08:1);
+        internal string Options=>F(Radius)+" "+WallColor+" "+F(Mode=="wall"?Size[0]/Size[1]*.08:1)+" "+Ratios.Data;
         internal bool PlateSizes=>!Standalone&&Modes[Kind].Length>2&&Mode!="coach";
         internal bool Variable=>Custom!=null||PlateSizes||(!Previous&&(Kind==19||Kind==20||Kind==21||Kind==60));
         internal void ChangeState(int page)
@@ -213,6 +214,7 @@ namespace XYDSignTool.Rail
         }
         internal void Validate()
         {
+            Ratios.Check();
             foreach(int i in Dims){
                 double min=i==4?1:Standalone||PlateSizes?20:i%2==1?80:100;
                 if(Mode=="round"&&!(Radius>=0&&Radius<=Math.Min(100,Math.Min(Size[0],Size[1])*.5)))
@@ -226,7 +228,7 @@ namespace XYDSignTool.Rail
         }
         // Only the definition geometry affects sharing. Transform and independent flags belong to the instance.
         internal IEnumerable<string> Lines=>Indices.Select(i=>Text[i]+(Outlined(i)||Frozen[i]!=null?"\t"+(Frozen[i]??(Map[i][2].EndsWith("1")?En:Cn)):""));
-        internal string Key=>StudioKey+LayoutVersion+StoredKey+(Mode=="round"||Mode=="wall"?"\n"+Options:"");
+        internal string Key=>(Mode=="coach"?"":"R4/"+Ratios.Data+"\n")+StudioKey+LayoutVersion+StoredKey+(Mode=="round"||Mode=="wall"?"\n"+Options:"");
         string StoredKey=>string.Join("\n",new[]{Kind.ToString(),(4+Appearance).ToString(),Mask.ToString(),Cn,En}.Concat(Lines));
         internal string Signature {
             get {
@@ -269,7 +271,7 @@ namespace XYDSignTool.Rail
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(StoredKey));
             if(encoded.Length>14600)throw new ArgumentException("这个标识的总文字过长");
             return unchecked((int)(uint)(Separate&uint.MaxValue))+"|"+string.Join(",",Size.Select(F))+"|"+encoded+"|"+State+"|"+F(Radius)+"|"+WallColor+
-                (Previous||OldGuide?"":"|R3|"+RouteData);
+                (Previous||OldGuide?"":"|R3|"+RouteData+"|"+Ratios.Data);
         }
         internal void Save(BlockReference br)
         {
@@ -290,8 +292,9 @@ namespace XYDSignTool.Rail
             var s=new Sign(kind,kind==22&&fields.Length==5+32,items.Length<7){Id=br.ObjectId,Tint=(int.Parse(fields[1])&1)!=0,Legacy=int.Parse(fields[1])<4,Wipe=int.Parse(fields[1])<4||(int.Parse(fields[1])&2)!=0,Mask=long.Parse(fields[2]),Cn=fields[3],En=fields[4],
                 Text=fields.Skip(5).ToArray(),Separate=int.Parse(items[0]),Size=items[1].Split(',').Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).ToArray()};
             if(items.Length>=7){
-                if(items[6]!="R3"||items.Length!=8)throw new InvalidDataException("需要更新版本的铁路标识插件");
+                if(items[6]!="R3"||items.Length<8||items.Length>9)throw new InvalidDataException("需要更新版本的铁路标识插件");
                 s.ReadRoutes(items[7]);
+                if(items.Length==9)s.Ratios=Proportions.Parse(items[8]);
             }
             if(items.Length>=6){
                 s.State=int.Parse(items[3]);s.Radius=double.Parse(items[4],CultureInfo.InvariantCulture);s.WallColor=int.Parse(items[5]);

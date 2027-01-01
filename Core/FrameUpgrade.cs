@@ -41,10 +41,14 @@ namespace XYDSignTool
             using (var d = new Database(false, true))
             {
                 d.ReadDwgFile(file, FileShare.Read, true, "");
+                d.CloseInput(true);
+                ObjectId from;
                 using (var t = d.TransactionManager.StartTransaction())
                 {
                     var table = (BlockTable)t.GetObject(d.BlockTableId, OpenMode.ForRead);
-                    var root = (BlockTableRecord)t.GetObject(table[name], OpenMode.ForWrite);
+                    if (!table.Has(name)) throw new InvalidDataException("图库内未找到指定图框。");
+                    from = table[name];
+                    var root = (BlockTableRecord)t.GetObject(from, OpenMode.ForRead);
                     var spec = FrameTemplate.Read(root, t);
                     if (spec == null || spec.LayoutVersion < 3 || expected != null && !spec.UpgradeIds.Contains(expected))
                         throw new InvalidDataException("无法确认图框模板版本，请重新加载图库。");
@@ -53,6 +57,7 @@ namespace XYDSignTool
                     {
                         var previous = FrameTemplate.Read((BlockTableRecord)target.TransactionManager.TopTransaction.GetObject(existing[name], OpenMode.ForRead), target.TransactionManager.TopTransaction);
                         if (previous?.Id == spec.Id) return existing[name];
+                        root.UpgradeOpen();
                         root.Name = "XYD$TEMPLATE_" + spec.Id;
                         if (existing.Has(root.Name))
                         {
@@ -62,10 +67,10 @@ namespace XYDSignTool
                             return existing[root.Name];
                         }
                     }
-                    var id = FrameBuilder.Clone(d, root.ObjectId, target.BlockTableId);
                     t.Commit();
-                    return id;
                 }
+                // Release the source definition and its dynamic graph before cross-database cloning.
+                return FrameBuilder.Clone(d, from, target.BlockTableId);
             }
         }
 

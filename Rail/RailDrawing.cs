@@ -187,7 +187,7 @@ namespace XYDSignTool.Rail
                     if(known.TryGetValue(s.Signature,out var id)){result[s.Key]=id;continue;}
                     string root=s.Title;
                     // A clipboard clone must never bind an unrelated same-name definition.
-                    if(s.Custom!=null)root+="_"+Studio.Hash(System.Text.Encoding.UTF8.GetBytes(s.Signature)).Substring(0,12);
+                    root+="_"+Studio.Hash(System.Text.Encoding.UTF8.GetBytes(s.Signature)).Substring(0,12);
                     string name=root;
                     while(!names.Add(name))name=root+"_"+(++counter[s.Kind]).ToString("000");
                     todo.Add(new Job{Model=s,Name=name,Path=Path.Combine(dir,todo.Count+".dxf")});
@@ -226,6 +226,11 @@ namespace XYDSignTool.Rail
                 at.SetAttributeFromBlock(ad,br.BlockTransform);at.TextString=ad.TextString;
                 br.AttributeCollection.AppendAttribute(at);Tr.AddNewlyCreatedDBObject(at,true);
                 at.AdjustAlignment(Db);
+            }
+            // A mixed-size number is drawn with outlines. Keep its editable attribute too.
+            foreach(int i in s.Indices.Where(i=>i<s.BaseCount&&!s.Outlined(i)&&s.Map[i][1].Contains("编号")&&Proportions.Tail(s.Text[i]))){
+                var field=new AttributeReference{Tag=s.Map[i][1],TextString=s.Text[i],Invisible=true,Height=1,Position=br.Position};
+                br.AttributeCollection.AppendAttribute(field);Tr.AddNewlyCreatedDBObject(field,true);
             }
             bool ordinary=s.Ordinary;
             s.Ordinary=false;

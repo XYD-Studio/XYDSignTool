@@ -15,3 +15,4 @@
 *.pmp binary
 *.pdf binary
 Native/Rail/RailData.bin binary
+Rail/Icons.bin binary

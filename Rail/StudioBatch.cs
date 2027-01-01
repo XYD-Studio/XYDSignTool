@@ -97,7 +97,7 @@ namespace XYDSignTool.Rail
             return lost;
         }
         internal StudioLibrary Prepare(StudioLibrary original,out string report){
-            var lib=Studio.Clone(original);lib.Revision=original.Revision;
+            var lib=Studio.Clone(original);lib.Revision=original.Revision;lib.Location=original.Location;
             var chosen=Items.Where(i=>i.Include).ToArray();if(chosen.Length==0)throw new ArgumentException("请勾选本次要入库的图稿。");
             var lines=new List<string>();int added=0,updated=0;
             var changed=new HashSet<RailTemplate>();

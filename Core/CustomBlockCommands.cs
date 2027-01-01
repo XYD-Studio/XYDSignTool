@@ -5,7 +5,7 @@ namespace XYDSignTool
 {
     public class CustomBlockCommands
     {
-        [CommandMethod("XYD_CUSTOMBLOCKS", CommandFlags.Session)]
+        [CommandMethod("XYD_CUSTOMBLOCKS", CommandFlags.NoBlockEditor)]
         public void ShowCustomBlockLibrary()
         {
             CustomBlockLibraryWindow window = new CustomBlockLibraryWindow();

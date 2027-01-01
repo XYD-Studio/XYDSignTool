@@ -8,7 +8,7 @@ namespace XYDSignTool.Rail
 {
     internal static class StudioCopy
     {
-        static Part ReadIcon(Drawing d,BlockReference child,bool arrow){
+        internal static Part ReadIcon(Drawing d,BlockReference child,bool arrow){
             var part=new Part{Type=arrow?PartType.Arrow:PartType.Icon,Name=arrow?"原牌箭头":"原牌图标",Rotate=arrow};
             foreach(ObjectId id in d.Get<BlockTableRecord>(child.BlockTableRecord)){
                 if(!(d.Get<Entity>(id) is Hatch h)||!h.Visible)continue;
@@ -40,12 +40,14 @@ namespace XYDSignTool.Rail
             foreach(var path in all)for(int i=0;i<path.Length;i++)path[i]-=i%2==0?part.X:part.Y;
             return part;
         }
-        static Plate Builtin(Drawing parent,Sign original,int side){
+        static Plate Builtin(Drawing parent,Sign original,int side,bool whole){
             // Evaluate a transient, live-text instance. Never explode or edit the user's block.
             using(var tr=parent.Db.TransactionManager.StartTransaction()){
                 var d=new Drawing(parent.Db,tr);
-                var s=new Sign(original.Kind,original.OldGuide,original.Previous){Tint=true,Wipe=false,State=original.State,
-                    Cn=original.Cn,En=original.En,Radius=original.Radius,Size=(double[])original.Size.Clone()};
+                var s=new Sign(original.Kind,original.OldGuide,original.Previous){Tint=true,Wipe=false,State=original.State,WallColor=original.WallColor,
+                    Ratios=original.Ratios,Cn=original.Cn,En=original.En,Radius=original.Radius,Size=(double[])original.Size.Clone()};
+                // FreeEditor applies the instance fine scale to the finished layout.
+                if(whole&&!original.ConvertForFree)s.Size[4]=100;
                 foreach(int i in s.Indices){s.Text[i]=original.Text[i];s.Frozen[i]=original.Frozen[i];}
                 foreach(var pair in original.Routes)s.Routes[pair.Key]=pair.Value;
                 var def=d.Prepare(new[]{s})[s.Key];
@@ -55,6 +57,7 @@ namespace XYDSignTool.Rail
                 var entities=d.Get<BlockTableRecord>(br.BlockTableRecord).Cast<ObjectId>().Select(d.Get<Entity>).Where(e=>e.Visible).ToArray();
                 var backgrounds=new List<Part>();
                 var icons=new List<Part>();
+                var glyphs=new Dictionary<int,Extents3d>();
                 foreach(var e in entities){
                     if(e is Solid solid&&solid.Color.IsByColor){
                         p.Color=solid.Color.ColorValue.ToArgb()&0xffffff;
@@ -68,6 +71,11 @@ namespace XYDSignTool.Rail
                         }
                     }
                     if(e is BlockReference child){
+                        if(child.Name.StartsWith("XYD_RAIL_INK_",StringComparison.Ordinal)){
+                            if(int.TryParse(child.Name.Substring(child.Name.LastIndexOf('_')+1),out int slot))
+                                glyphs[slot]=child.GeometricExtents;
+                            continue;
+                        }
                         var icon=ReadIcon(d,child,arrows.Contains(child.Name));
                         if(icon==null)continue;
                         if(icon.Type==PartType.Arrow)p.Parts.Add(icon);else icons.Add(icon);
@@ -83,13 +91,18 @@ namespace XYDSignTool.Rail
                 }
                 var attrs=Sign.Attributes(tr,br);
                 foreach(var i in s.Indices.Where(i=>s.Page(i)==s.State&&s.Text[i].Length>0)){
-                    if(!attrs.TryGetValue(s.Map[i][1],out var a)||a.Invisible)continue;
-                    var ext=a.GeometricExtents;var min=ext.MinPoint;var max=ext.MaxPoint;
+                    Extents3d ext;
+                    if(attrs.TryGetValue(s.Map[i][1],out var a)&&!a.Invisible)ext=a.GeometricExtents;
+                    else if(!glyphs.TryGetValue(i,out ext))continue;
+                    var min=ext.MinPoint;var max=ext.MaxPoint;
                     var part=new Part{Type=s.Map[i][1].Contains("编号")?PartType.Number:s.Map[i][2].EndsWith("0")?PartType.Chinese:PartType.English,
                         Value=s.Text[i],Font=s.Face(i),X=(max.X+min.X)/2,Y=(max.Y+min.Y)/2,W=max.X-min.X,H=max.Y-min.Y};
                     p.Parts.Add(part);
                 }
-                if(s.Screen){
+                if(s.Screen&&side==0){
+                    p.W=backgrounds.Select(b=>Math.Abs(b.X)*2+b.W).DefaultIfEmpty(2*p.W+s.Size[2]).Max();
+                    p.H=Math.Max(p.H,s.Size[3]);
+                }else if(s.Screen){
                     var areas=backgrounds.Where(b=>Math.Abs(b.W-p.W)<.2&&Math.Abs(b.H-p.H)<.2&&b.X*side>p.W*.49).ToList();
                     if(areas.Count!=1)throw new ArgumentException("所选一侧没有可单独识别的静态指引牌。电子屏和原图已保留。");
                     var area=areas[0];p.Color=area.Color;
@@ -100,16 +113,85 @@ namespace XYDSignTool.Rail
                     p.Parts.InsertRange(0,backgrounds);
                 }
                 if(!p.Parts.Any(q=>q.Type!=PartType.Background))throw new ArgumentException("当前状态仅含特殊结构，请保留原图并从 CDR 制作素材。");
-                p.A=p.Parts.Where(x=>x.IsArt).Select(x=>x.H).DefaultIfEmpty(.65*p.H).Max();
+                p.Ratios=Studio.Clone(s.Ratios);
+                var symbol=p.Parts.Where(x=>x.Type==PartType.Icon).OrderByDescending(x=>x.H).FirstOrDefault();
+                var arrow=p.Parts.FirstOrDefault(x=>x.Type==PartType.Arrow);
+                var number=p.Parts.FirstOrDefault(x=>x.Type==PartType.Number);
+                p.A=symbol?.H??(arrow!=null?Math.Max(arrow.W,arrow.H)/.8:number!=null?number.H/p.Spec.Number:.65*p.H);
                 return p;
             }
         }
-        internal static Plate Current(Drawing d,Sign s,bool flow,int side=0){
+        internal static void CombineIcons(Plate plate){
+            plate.Parts.RemoveAll(a=>a.Type==PartType.Background);
+            foreach(var frame in plate.Parts.Where(q=>q.Type==PartType.Fixed).OrderByDescending(q=>q.W*q.H).ToArray()){
+                if(!plate.Parts.Contains(frame))continue;
+                var pieces=plate.Parts.Where(q=>q.Type==PartType.Fixed&&q.Row==frame.Row&&q.Zone==frame.Zone&&
+                    Math.Abs(q.X-frame.X)+q.W/2<=frame.W/2+.01&&Math.Abs(q.Y-frame.Y)+q.H/2<=frame.H/2+.01).ToArray();
+                var item=StudioArtwork.Combine(pieces);
+                item.Type=PartType.Icon;item.Name=plate.Name;item.Rotate=true;
+                StudioArtwork.Replace(plate,pieces,item);
+            }
+        }
+        internal static Plate StandardView(Plate original){
+            // Work on a layout-only plate. Reuse text references for the DWG attribute map.
+            var p=new Plate{Original=false,Double=original.Double,Gap=original.Gap,Margin=original.Margin,
+                RowGap=original.RowGap,Space=original.Space,Ratio=original.Ratio,Color=original.Color,
+                Ratios=original.Ratios,W=original.W,H=original.H,Name=original.Name,
+                Parts=original.Parts.Where(q=>!q.IsText).Select(q=>Studio.Clone(q)).ToList()};
+            CombineIcons(p);
+            p.Parts.AddRange(original.Parts.Where(q=>q.IsText));
+            var icon=p.Parts.Where(q=>q.Type==PartType.Icon).OrderByDescending(q=>q.H*q.W).FirstOrDefault();
+            var arrow=p.Parts.FirstOrDefault(q=>q.Type==PartType.Arrow);
+            var number=p.Parts.FirstOrDefault(q=>q.Type==PartType.Number&&q.H>0);
+            // A custom direction panel may use just an arrow or number as its visual reference.
+            p.A=icon?.H??(number!=null?number.H/.9:arrow!=null?Math.Max(arrow.W,arrow.H)/.8:original.H*.7);
+            p.Center=true;
+            var words=p.Parts.Where(q=>q.IsText&&q.Type!=PartType.Number).ToArray();
+            var reference=icon??arrow??number;
+            bool right=words.Length>0&&reference!=null&&reference.X>words.Average(q=>q.X);
+            p.Right=p.LowerRight=right;
+            double textEdge=words.Length==0?0:words.Average(q=>q.X);
+            p.Parts=p.Parts.OrderBy(q=>q.Row).ThenBy(q=>(right?-1:1)*(words.Contains(q)?textEdge:q.X))
+                .ThenByDescending(q=>q.Y).ToList();
+            return p;
+        }
+        static List<Part> ReadingOrder(Plate plate){
+            // The wider language may start farther left. Keep overlapping labels
+            // together so a language switch never separates a bilingual pair.
+            var result=new List<Part>();
+            double step=Math.Max(1,plate.A*.1);
+            foreach(var band in plate.Parts.GroupBy(q=>new{q.Row,q.Zone}).OrderBy(g=>g.Key.Row).ThenBy(g=>g.Min(q=>q.X))){
+                var remaining=band.OrderBy(q=>Math.Round((q.X-q.W/2)/step)).ThenByDescending(q=>q.Y).ToList();
+                while(remaining.Count>0){
+                    var first=remaining[0];remaining.RemoveAt(0);
+                    if(first.Type==PartType.Chinese||first.Type==PartType.English){
+                        var other=first.Type==PartType.Chinese?PartType.English:PartType.Chinese;
+                        var match=remaining.Where(q=>q.Type==other&&Math.Abs(q.X-first.X)<(q.W+first.W)*.5)
+                            .OrderBy(q=>Math.Abs(q.X-first.X)).FirstOrDefault();
+                        if(match!=null){
+                            remaining.Remove(match);
+                            result.Add(first.Type==PartType.Chinese?first:match);
+                            result.Add(first.Type==PartType.English?first:match);
+                            continue;
+                        }
+                    }
+                    result.Add(first);
+                }
+            }
+            return result;
+        }
+        internal static Plate ForEdit(Drawing d,Sign sign){
+            bool reflow=sign.CurrentPlate==null||sign.CurrentPlate.Original;
+            var p=Current(d,sign,reflow,0,true);
+            if(reflow){p.Center=true;p.Standard=false;}
+            return p;
+        }
+        internal static Plate Current(Drawing d,Sign s,bool flow,int side=0,bool whole=false){
             Plate plate;
             if(s.CurrentPlate==null){
-                if(!Studio.Compatible(s.Kind)&&!(s.Screen&&flow&&side!=0))
+                if(!whole&&!Studio.Compatible(s.Kind)&&!(s.Screen&&flow&&side!=0))
                     throw new ArgumentException("该标识含独立夹点或固定画面。请使用「编辑标识」保留结构，或从 CDR 框选其中一块指引牌。");
-                plate=Builtin(d,s,side);
+                plate=Builtin(d,s,side,whole);
             }else{
                 plate=Studio.Clone(s.CurrentPlate);var source=s.CurrentPlate.Parts;
                 var live=plate.Original?StudioLayout.Compute(s,s.CurrentPlate,s.Size[0],s.Size[1]).Items.ToDictionary(v=>v.Part.Id):null;
@@ -132,18 +214,15 @@ namespace XYDSignTool.Rail
                 if(live!=null)plate.A*=s.Size[1]/plate.H;
                 plate.W=s.Size[0];plate.H=s.Size[1];
             }
-            plate.Parts.RemoveAll(p=>p.Hidden);
+            if(flow)plate.Parts.RemoveAll(p=>p.Hidden);
             if(flow&&plate.Original){
-                plate.Parts.RemoveAll(a=>a.Type==PartType.Background);
-                // Keep a pictogram's unlabelled nested contours in the same flow cell.
-                foreach(var frame in plate.Parts.Where(q=>q.Type==PartType.Fixed).OrderByDescending(q=>q.W*q.H).ToArray()){
-                    if(!plate.Parts.Contains(frame))continue;
-                    var pieces=plate.Parts.Where(q=>q.Type==PartType.Fixed&&q.Row==frame.Row&&q.Zone==frame.Zone&&
-                        Math.Abs(q.X-frame.X)+q.W/2<=frame.W/2+.01&&Math.Abs(q.Y-frame.Y)+q.H/2<=frame.H/2+.01).ToArray();
-                    if(pieces.Length>1)StudioArtwork.Replace(plate,pieces,StudioArtwork.Combine(pieces));
+                var bg=plate.Parts.Where(q=>q.Type==PartType.Background).OrderBy(q=>q.X).ToList();
+                if(bg.Count==2&&bg[0].X<0&&bg[1].X>0&&plate.Parts.Any(q=>q.Zone==1)&&plate.Parts.Any(q=>q.Zone==2)){
+                    plate.Columns=true;plate.Color=bg[0].Color;plate.LowerColor=bg[1].Color;plate.Ratio=1;
+                    foreach(var q in plate.Parts)q.Row=q.Zone==2?1:0;
                 }
-                plate.Parts=plate.Parts.OrderBy(p=>p.Row).ThenBy(p=>Math.Round((p.X-p.W/2)/Math.Max(1,plate.A*.1)))
-                    .ThenByDescending(p=>p.Y).ToList();
+                CombineIcons(plate);
+                plate.Parts=ReadingOrder(plate);
                 plate.Original=false;plate.Double=plate.Parts.Any(p=>p.Row==1);
                 foreach(var p in plate.Parts){
                     p.Group=p.Zone;p.Locked=false;

@@ -5,10 +5,10 @@ struct Item {
     string id;
     Rect rect{};
     Label* label=nullptr;
-    double placed=0,tx=0,ty=0;
+    double placed=0,tx=0,ty=0,advance=0,arrowScale=1,arrowMid=0;
     bool arrow=false;
     char orientation='H';
-    double width()const{return label?label->width():rect.w;}
+    double width()const{return label?label->width():advance>0?advance:rect.w;}
 };
 struct Layout {
     string name,key;
@@ -18,16 +18,60 @@ struct Layout {
     char align='C';
     vector<Item> items;
     string route;
-    void flow(){
+    void flow(const Ratios& spec){
+        // A pictogram may comprise dozens of overlaid fills. Use its full outside box.
+        double bottom=1e9,ceiling=-1e9;
+        Item *cn=nullptr,*en=nullptr,*number=nullptr,*letter=nullptr;
+        for(auto& v:items){
+            if(!v.label){
+                if(!v.arrow){bottom=min(bottom,v.rect.y);ceiling=max(ceiling,v.rect.y+v.rect.h);}
+            }else if(v.label->number())number=&v;
+            else if(v.label->tag.find("字母")!=string::npos)letter=&v;
+            else if(v.label->tag.find("括号")==string::npos)(v.label->en?en:cn)=&v;
+        }
+        double a=ceiling-bottom,mid=(bottom+ceiling)*.5;
+        // On number-only guides the source digit is the reference, even if later cleared.
+        if(a<=0&&number){
+            a=number->rect.h/.9;mid=number->rect.y+number->rect.h*.5;
+            if(cn&&en&&max(cn->rect.y+cn->rect.h,en->rect.y+en->rect.h)<=number->rect.y)a=0;
+        }
+        // Preserve stacked layouts (e.g. the second rest-room states). An arrow-only
+        // guide uses the same nominal 70% row height as the adjacent pictogram guides.
+        bool hasArrow=any_of(items.begin(),items.end(),[](const auto& v){return v.arrow;});
+        if(a<=0&&hasArrow){a=height*.7;mid=height*.5;}
+        if(cn&&en&&(ceiling<=min(cn->rect.y,en->rect.y)||bottom>=max(cn->rect.y+cn->rect.h,en->rect.y+en->rect.h))&&ceiling>bottom)a=0;
+        bool standard=a>0&&cn&&en;
+        if(standard&&hasArrow)for(auto& v:items)if(v.arrow){
+            v.advance=a;v.arrowMid=mid;
+            v.arrowScale*=.8*a;
+        }
+        if(a>0)icon=a;
+
+        // Some check-in templates expose the suffix as a separate attribute.
+        // Read the actual digit first, independent of field and column order.
+        if(number){
+            auto& n=*number->label;
+            n.place(number->rect,false);
+            if(a>0)n.standard(spec,a,mid);
+        }
         double bot=1e9,top=-1e9;
         for(auto& item:items){
             auto r=item.rect;
             if(item.label){
                 auto& l=*item.label;
-                l.place(r,false);
+                if(&item!=number)l.place(r,false);
                 if(l.value.empty())continue;
+                if(standard&&(&item==cn||&item==en))l.standard(spec,a,mid);
+                if(&item==letter&&number&&!number->label->value.empty()){
+                    auto& n=*number->label;
+                    l.wf=1;l.h=n.ink.height()*n.h*spec.suffix/l.ink.height();l.y=n.y;
+                }
                 r.y=l.y;r.h=l.ink.height()*l.h;
-            }else icon=max(icon,r.h);
+                // Descenders draw below the baseline but do not move the row or change the fit.
+                if(standard && &item==en){r.y=mid-a*spec.pair*.5;r.h=a*spec.en;}
+            }else if(item.advance>0){
+                r.y=mid-a*.5;r.h=a;
+            }else if(a<=0)icon=max(icon,r.h);
             bot=min(bot,r.y);top=max(top,r.y+r.h);
         }
         if(top<=bot)throw runtime_error("请至少保留一行标识内容");
@@ -101,6 +145,16 @@ void plate(Band& band,Layout& g,const string& key){
     // replacement grows the column, then the same transform is applied to the
     // icon, Chinese and English. Keep decorative surrounds at panel scale.
     double left=width,extra=0,taller=0;
+    double aHeight=0,aMid=0;
+    int captions=0;
+    for(auto& it:g.items){
+        if(it.label)++captions;
+        else if(it.id.back()=='A'||(kind==41&&(it.id.back()=='L'||it.id.back()=='R'))){
+            aHeight=it.rect.h;aMid=it.rect.y+aHeight*.5;
+        }
+    }
+    const bool horizontal=captions==2&&aHeight>0&&(g.align=='L'||kind==41);
+
     for(auto& obj:g.items)if(obj.label){
         auto& l=*obj.label;
         auto& r=obj.rect;
@@ -117,6 +171,14 @@ void plate(Band& band,Layout& g,const string& key){
             double h=rotated?r.w:r.h,w=rotated?r.h:r.w;
             double inkHeight=min(h,w*source.height()/max(.00001,source.width()));
             l.h=inkHeight/max(.00001,l.ink.height());l.wf=1;
+            if(horizontal&&!rotated){
+                l.standard(spec,aHeight,aMid);
+                r.y=l.y;r.h=l.h*l.ink.height();
+            }
+            if(kind==48){
+                // Let short titles use the full header instead of shrinking to the old word.
+                l.h=min(l.h,width*.90/l.ink.width());r.x=width*.05;r.w=width*.90;
+            }
             if(rotated){
                 taller=max(taller,l.width()-r.h);
                 r.y+=r.h-l.width();r.h=l.width();
@@ -172,6 +234,8 @@ void plate(Band& band,Layout& g,const string& key){
     const double content=f*shrink;
     double cy=height*.5;
     if(kind==27)cy=2250;
+    // The notice title belongs to the header, not the centre of the whole board.
+    if(kind==48)for(const auto& obj:g.items)if(obj.label){cy=obj.rect.y+obj.rect.h*.5;break;}
     if(kind==50)cy=160;
     if(kind==49)cy=627;
     double originY=cy*(f-content)+taller*content*.5;
@@ -383,6 +447,7 @@ void layoutAll(){
                 if(it==labels.end())throw runtime_error("标识文字与图形不匹配");
                 item.label=&*it;
             }
+            if(item.arrow)item.arrowScale=1/max(r.w,r.h);
             current->items.push_back(item);
         }
         if(!in)throw runtime_error("标识模板字段错误");
@@ -395,7 +460,7 @@ void layoutAll(){
         double norm=1,limit=1,main=0,mark=0,outer=0,inner=0,sidebar=0;
         for(auto& g:band.groups){
             orient(g);
-            g.flow();
+            g.flow(spec);
             norm=min(norm,band.h/(g.spanY+.30*g.icon+.18));
             if(g.side){
                 sidebar=max(sidebar,g.width);
@@ -416,6 +481,12 @@ void layoutAll(){
                 if(item.label){
                     auto& l=*item.label;
                     placeWord(l,f,x-l.ink.x*l.h*l.wf*f,y+(l.y-l.ink.y*l.h)*f,g.color);
+                }else if(item.advance>0){
+                    auto r=item.rect;
+                    double k=item.arrowScale;
+                    slots["x"+item.id]=num(x+f*(item.advance*.5+k*(item.tx-r.x-r.w*.5)));
+                    slots["y"+item.id]=num(y+f*(item.arrowMid+k*(item.ty-r.y-r.h*.5)));
+                    slots["s"+item.id]=num(k*f);
                 }else{
                     slots["x"+item.id]=num(x+(item.tx-item.rect.x)*f);
                     slots["y"+item.id]=num(y+item.ty*f);

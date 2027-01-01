@@ -156,13 +156,13 @@ public class StudioTest
     }
     static void LayoutChecks(){
         bool Near(double a,double b)=>Math.Abs(a-b)<.001;
-        var p=Sample("测量");p.Parts.Add(StudioArtwork.Defaults().First());p.Parts.Last().Row=1;
+        var p=Sample("测量");p.Parts.Add(new StudioLibrary().Materials().First(a=>a.Type==PartType.Arrow).Copy());p.Parts.Last().Row=1;
         var s=new Sign(new RailTemplate{Plates={p}});
         StudioLayout At(double w)=>StudioLayout.Compute(s,p,w,p.H);
         foreach(double space in new[]{.20,.25,.30})foreach(double gap in new[]{.15,.20}){
             p.Space=space;p.Gap=gap;
             var a=At(p.W).Items;
-            Test(Near(a[1].Y+a[1].H/2-a[2].Y+a[2].H/2,320)&&Near(a[1].X-a[1].W/2-a[0].X-a[0].W/2,400*gap)&&
+            Test(Near(a[1].Y+a[1].H/2-a[2].Y+a[2].H/2,320)&&Near(a[1].X-a[1].W/2-a[0].X-p.A/2,400*gap)&&
                 Near(a[3].X-a[3].W/2-Math.Max(a[1].X+a[1].W/2,a[2].X+a[2].W/2),400*space),"bilingual height and gaps "+gap+" "+space);
         }
         foreach(var value in new[]{"08","A","12","A12","1–3","A1–A5"}){
@@ -174,12 +174,12 @@ public class StudioTest
         var measured=At(40000).Items;
         double required=measured[3].X+measured[3].W/2+20000+p.A*p.Margin;
         var reduced=At(required*.85);
-        Test(Near(reduced.Factor,.85)&&Near(reduced.Items[0].H,340)&&Near(reduced.Items.Last().H,272)&&
+        Test(Near(reduced.Factor,.85)&&Near(reduced.Items[0].H,340*.8)&&Near(reduced.Items.Last().H,272*.8)&&
             Near(reduced.Items[3].H,306)&&Near(reduced.Items[4].H,244.8),"both rows at 85 percent");
         s.Edit(0,"出站口",false);
         Test(Near(original.Items[3].X,At(p.W).Items[3].X),"reflow is repeatable");
-        p.Right=true;var right=At(p.W).Items[3];
-        Test(Near(right.X+right.W/2,p.W/2-p.Margin*p.A),"right alignment");
+        p.Right=true;var right=At(p.W).Items[0];
+        Test(Near(right.X+p.A/2,p.W/2-p.Margin*p.A),"right alignment");
         var arrow=p.Parts.First();
         for(int i=0;i<8;i++){s.Angles[arrow.Id]=i*45;Test(Near(At(p.W).Items[0].Angle,-i*Math.PI/4),"direction "+i);}
         s.HiddenArrows.Add(arrow.Id);
@@ -282,17 +282,50 @@ public class StudioTest
             View(new FreeEditor(lib,Sample("常规")),"editor");
             var form=new FreeEditor(lib);
             View(form,"editor-flow",()=>{
-                System.Collections.Generic.IEnumerable<System.Windows.Forms.Button> Buttons(System.Windows.Forms.Control control){
+                System.Collections.Generic.IEnumerable<System.Windows.Forms.Control> ControlsOf(System.Windows.Forms.Control control){
                     foreach(System.Windows.Forms.Control child in control.Controls){
-                        if(child is System.Windows.Forms.Button button)yield return button;
-                        foreach(var nested in Buttons(child))yield return nested;
+                        yield return child;
+                        foreach(var nested in ControlsOf(child))yield return nested;
                     }
                 }
-                void Click(string label)=>Buttons(form).First(v=>v.Text==label).PerformClick();
+                void Click(string label)=>ControlsOf(form).OfType<System.Windows.Forms.Button>().First(v=>v.Text==label).PerformClick();
                 Click("＋ 新指引组");Click("＋ 大数字");Click("复制组");Click("整组前移");
                 Test(form.Draft.Parts.Count==10&&form.Draft.Parts.First().Group==1,"editor duplicate and reorder");
+                Test(form.Draft.Parts[1].Name=="出站口"&&form.Draft.Parts[2].Value=="出站口","default icon matches caption");
                 Click("换层");
                 Test(form.Draft.Double&&form.Draft.Parts.Count(v=>v.Row==1)==5,"editor switch layers");
+                var selectors=ControlsOf(form).OfType<System.Windows.Forms.ListBox>().Single();
+                selectors.SelectedIndex=1;
+                foreach(string axis in new[]{"左右镜像","上下镜像"})
+                    ControlsOf(form).OfType<System.Windows.Forms.CheckBox>().Single(v=>v.Text==axis).Checked=true;
+                var gallery=ControlsOf(form).OfType<MaterialGrid>().Single();
+                MaterialGrid.Tile[] Tiles()=>ControlsOf(gallery).OfType<MaterialGrid.Tile>().ToArray();
+                var icons=Tiles();
+                Test(gallery.Visible&&icons.Length>=35&&icons.All(tile=>tile.Asset.Type==PartType.Icon)&&
+                    icons.Single(tile=>tile.Selected).Asset.Name=="出站口","show icon grid and highlight selected");
+                var original=form.Draft.Parts[1];var neighbor=form.Draft.Parts[0];original.Angle=90;
+                icons.Single(tile=>tile.Asset.Name=="母婴室").PerformClick();
+                var replacement=form.Draft.Parts[1];
+                Test(replacement.MirrorX&&replacement.MirrorY&&replacement.Name=="母婴室"&&replacement.Angle==90&&
+                    replacement.Id==original.Id&&replacement.Group==original.Group&&replacement.Row==original.Row&&
+                    replacement.Anchor==original.Anchor&&form.Draft.Parts[0]==neighbor&&form.Draft.Parts.Count==10,
+                    "one click replaces only current icon and retains mirrors, angle, group and layer");
+                icons.Single(tile=>tile.Asset.Name=="进站口").PerformClick();
+                Test(icons.Single(tile=>tile.Selected).Asset.Name=="进站口"&&form.Draft.Parts[1].Name=="进站口","repeat choice without reopening");
+                selectors.SelectedIndex=2;Test(!gallery.Visible,"no gallery for text");
+                selectors.SelectedIndex=0;
+                Test(gallery.Visible&&Tiles().All(tile=>tile.Asset.Type==PartType.Arrow),"arrow gallery");
+                Tiles().Single(tile=>tile.Asset.Name=="右转箭头").PerformClick();
+                Test(form.Draft.Parts[0].Name=="右转箭头","pick arrow");
+                selectors.SelectedIndex=1;
+                Click("收起");Test(!Tiles()[0].Visible,"collapse gallery");
+                Click("展开");Test(Tiles()[0].Visible,"expand gallery");
+                void SetRule(string text,decimal value){
+                    var label=ControlsOf(form).OfType<System.Windows.Forms.Label>().Single(v=>v.Text==text);
+                    label.Parent.Controls.OfType<System.Windows.Forms.NumericUpDown>().Single().Value=value;
+                }
+                SetRule("横线宽 mm",8);SetRule("横线长 mm",1600);
+                Test(form.Draft.Divider==8&&form.Draft.DividerLength==1600,"set divider in editor");
             });
             var many=new RailTemplate();
             for(int i=0;i<33;i++)many.Plates.Add(new Plate{Name="状态"+i,Parts={new Part{Type=PartType.Number,Value="08"},new Part{Type=PartType.English,Value="Exit"}}});

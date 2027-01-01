@@ -8,13 +8,15 @@ W=ct.c_wchar_p
 dll.RailMap.restype=W
 dll.RailBuild.argtypes=[ct.c_int,ct.c_int,ct.c_longlong,W,W,W,W,W]
 dll.RailBuild.restype=W
-def build(k,edit=None,tint=1,route=""):
- words=[line.split('|')[-1] for line in dll.RailMap(k).splitlines()]
+def build(k,edit=None,tint=1,route="",ratios=None):
+ slots=[line.split('|') for line in dll.RailMap(k).splitlines()]
+ words=['A' if ratios and '英文' in slot[1] else slot[-1] for slot in slots]
+ settings='16 -1 1'+(' '+' '.join(map(str,ratios)) if ratios else '')
  if edit is not None:
   words[edit]+='候车区域请注意安全' if not words[edit].isascii() else ' Please Allow More Time for Your Journey'
  with tempfile.TemporaryDirectory() as work:
   path=Path(work)/'view.dxf'
-  err=dll.RailBuild(k,tint,(1<<len(words))-1,'TestBlock','幼圆' if k in (17,49) else '汉仪中黑简','Arial','\n'.join(words)+'\n16 -1 1\n'+route,str(path))
+  err=dll.RailBuild(k,tint,(1<<len(words))-1,'TestBlock','幼圆' if k in (17,49) else '汉仪中黑简','Arial','\n'.join(words)+'\n'+settings+'\n'+route,str(path))
   assert not err,(k,err)
   doc=ezdxf.readfile(path)
  icons={};texts=[]
@@ -83,3 +85,32 @@ for k in [28,30,31,32,33,34,35,36,37,38,39,50,52,54]:
   for i in [0,1]:
    if i!=j:assert abs(changed[i][4]/base[i][4]-ratio)<.0001,(k,j,ratio,changed[i][4]/base[i][4])
  print('PASS shared scaling',k)
+
+# Measure cap height, baseline and numeral suffix from the emitted DWG-bound outlines.
+# No horizontal icon column on station-name panels, vertical captions and stacked states.
+for spec in [(.46,.23,.8,.9,.75),(.4,.19,.73,.85,.65)]:
+ count=suffixes=0
+ for k in range(62):
+  slots=[line.split('|') for line in dll.RailMap(k).splitlines()]
+  if not any('英文' in a[1] for a in slots):continue
+  _,ink=build(k,ratios=spec)
+  assert len(ink)==len(slots),(k,len(ink),len(slots))
+  for key in sorted(set(a[0] for a in slots)):
+   page=int(key[:2])
+   def field(role):
+    found=[ink[i] for i,a in enumerate(slots) if a[0]==key and role in a[1]]
+    return found[0] if len(found)==1 else None
+   c,e,n,letter=map(field,['中文','英文','编号','字母'])
+   if n and letter:
+    assert abs((letter[3]-letter[2])/(n[3]-n[2])-spec[4])<.0005,(k,key,n,letter)
+    assert abs(letter[2]-n[2])<.01,(k,key,n,letter)
+    suffixes+=1
+   if not c or not e or k in (18,25,26,43,45,49,53):continue
+   if 10<=k<=14 and page==2 or k==30 and page>12 or 31<=k<=38 and page%3==0 or k==54 and page>2:continue
+   a=(c[3]-c[2])/spec[0]
+   heights=[(e[3]-e[2])/a,(c[3]-e[2])/a]
+   if n:heights.append((n[3]-n[2])/a)
+   assert all(abs(x-y)<.0005 for x,y in zip(heights,spec[1:])),(k,key,spec,heights)
+   count+=1
+ assert count==114 and suffixes==4,(count,suffixes)
+ print('PASS',count,'horizontal caption pairs and',suffixes,'separate suffixes',spec)

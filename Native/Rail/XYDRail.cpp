@@ -42,11 +42,45 @@ string num(double d) {
 }
 string xy(double x,double y){return " 10\n"+num(x)+"\n 20\n"+num(y)+"\n";}
 struct Rect { double x,y,w,h,designW,designH; };
+struct Ratios {
+    double cn=.46,en=.23,pair=.8,digit=.9,suffix=.75;
+};
 struct Label {
     string key,tag,value,face,original;
     int index;
     Ink ink;
-    bool en;
+    bool en,composite;
+    bool number()const{return tag.find("编号")!=string::npos;}
+    void suffix(double ratio){
+        auto s=wide(value);
+        if(!number()||s.size()<2||!iswdigit(s[s.size()-2])||
+            !((s.back()>=L'A'&&s.back()<=L'Z')||(s.back()>=L'a'&&s.back()<=L'z')))return;
+        auto tail=shape(wide(face),s.substr(s.size()-1));
+        ink=shape(wide(face),s.substr(0,s.size()-1));
+        double k=ink.height()*ratio/tail.height();
+        for(auto& ring:tail.rings){
+            ink.rings.emplace_back();
+            for(auto p:ring){
+                Pt q{ink.advance+p.x*k,ink.y+(p.y-tail.y)*k};
+                ink.rings.back().push_back(q);ink.bound(q);
+            }
+        }
+        composite=true;
+    }
+    // Calibrate against the cap of this face even when the actual word contains no A.
+    void standard(const Ratios& spec,double a,double mid){
+        if(value.empty())return;
+        wf=1;
+        if(number()){
+            h=a*spec.digit/ink.height();y=mid-a*spec.digit*.5;
+        }else if(en){
+            auto cap=shape(wide(face),L"A");
+            h=a*spec.en/cap.height();
+            y=mid-a*spec.pair*.5+(ink.y-cap.y)*h;
+        }else{
+            h=a*spec.cn/ink.height();y=mid+a*(spec.pair*.5-spec.cn);
+        }
+    }
     double x,y,h,wf;
     double width()const{return h*wf*ink.width();}
     void place(Rect r,bool alignRight,bool center=false) {
@@ -60,7 +94,7 @@ struct Group {
     vector<Label> lines;
     double origin=0,left=0,right=0,dx=0;
     double span()const{return right-left;}
-    void layout(int kind,int i,char side) {
+    void layout(int kind,int i,char side,const Ratios& spec) {
         if(side=='S') {
             auto& l=lines.front();
             l.place({0,-174.035,1175.46,348.07,5933,1937},false,true);
@@ -90,6 +124,7 @@ struct Group {
         auto& a=lines.at(0);auto& b=lines.at(1);
         if(!sidebar)e.x=c.x;
         a.place(c,sidebar&&rt);b.place(e,sidebar&&rt);
+        if(kind==0){a.standard(spec,480,0);b.standard(spec,480,0);}
         right=max(a.x+a.width(),b.x+b.width());
         if(sidebar){left=rt?min(a.x,b.x):origin;if(rt)right=origin;}
         else dx=-(left+right)*.5;
@@ -101,6 +136,7 @@ struct Builder {
     unordered_map<string,string> slots;
     map<string,Group> groups;
     unordered_map<string,string> glyphs;
+    Ratios spec;
     double wallRatio=1;
     int wallColor=-1;
     // Chain linear stretch and distance actions to realize the minimum in vanilla AutoCAD.
@@ -126,7 +162,7 @@ struct Builder {
     }
     void placeWord(const Label& l,double f,double x,double y,int color,bool composed=false){
             auto n=to_string(l.index);
-            bool curve=composed||(mask&(1LL<<l.index))!=0;
+            bool curve=composed||l.composite||(mask&(1LL<<l.index))!=0;
             string s=color<0?" 62\n1\n":(tint&1)?"420\n"+to_string(color)+"\n":" 62\n0\n";
             double h=l.h*f;
             slots["type"+n]=curve?"INSERT":"ATTDEF";
@@ -159,7 +195,7 @@ struct Builder {
     #include "Flow.inl"
     void state(int i) {
         string key=to_string(i),pre="0"+key;
-        for(auto& kv:groups)if(kv.first.substr(0,2)==pre)kv.second.layout(kind,i,kv.first.back());
+        for(auto& kv:groups)if(kv.first.substr(0,2)==pre)kv.second.layout(kind,i,kv.first.back(),spec);
         if(!kind) {
             double fn=600/624.15;
             emit(pre+"M",fn*fit(key,2300,600,(groups.at(pre+"M").span()+146)*fn));
@@ -209,7 +245,11 @@ struct Builder {
         if(getline(values,options)){
             wistringstream fields(options);fields.imbue(locale::classic());
             if(!(fields>>radius>>wallColor>>wallRatio))throw runtime_error("标识附加参数错误");
+            fields>>ws;
+            if(!fields.eof()&&!(fields>>spec.cn>>spec.en>>spec.pair>>spec.digit>>spec.suffix))
+                throw runtime_error("标识比例参数不完整");
         }
+        for(auto& kv:groups)for(auto& l:kv.second.lines)l.suffix(spec.suffix);
         while(getline(values,options)) {
             if(options.empty())continue;
             auto route=utf(options);

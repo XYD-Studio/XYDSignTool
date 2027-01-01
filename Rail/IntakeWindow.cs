@@ -12,15 +12,16 @@ namespace XYDSignTool.Rail
     internal sealed class IntakeWindow:StudioWindow
     {
         readonly StudioLibrary library;
+        readonly bool project;
         readonly Preview sheet=new Preview{Dock=DockStyle.Fill};
         readonly CheckedListBox queue=new CheckedListBox{CheckOnClick=false,HorizontalScrollbar=true,IntegralHeight=false,Width=194,Height=253};
         readonly ListBox shapes=new ListBox{SelectionMode=SelectionMode.MultiExtended,IntegralHeight=false,Width=238,Height=86};
-        readonly ComboBox target=Choice(166),pages=Choice(78),type=Choice(78,"箭头","图标","中文","英文","大数字","固定图形","底色"),
-            layer=Choice(67,"上层","下层"),zone=Choice(90,"整牌","左区","右区","分区 3","分区 4","分区 5","分区 6"),face=Fonts(149);
+        readonly ComboBox target=Choice(166),pages=Choice(118),type=Choice(99,"箭头","图标","中文","英文","大数字","固定图形","底色"),
+            layer=Choice(74,"上层","下层"),zone=Choice(90,"整牌","左区","右区","分区 3","分区 4","分区 5","分区 6"),face=Fonts(149);
         readonly TextBox title=new TextBox{Width=166},value=new TextBox{Width=238,MaxLength=240};
         readonly CheckBox rotate=Flag("可旋转"),asset=Flag("加入素材库",true),locked=Flag("锁定"),unlit=Flag("不发光"),
             ink=Flag("原轮廓"),tint=Flag("加底",true),mask=Flag("遮罩",true),solo=Flag("文字独立",true);
-        readonly NumericUpDown multiplier=N(1,.001m,10000,74,3),width=N(3000,.001m,10000000,109,2),height=N(800,.001m,10000000,109,2);
+        readonly NumericUpDown multiplier=N(1,.001m,10000,106,3),width=N(3000,.001m,10000000,109,2),height=N(800,.001m,10000000,109,2);
         readonly Label hint=L("选择组件后指定用途",238);
         readonly CancellationTokenSource stop=new CancellationTokenSource();
         StudioBatch batch;
@@ -31,13 +32,13 @@ namespace XYDSignTool.Rail
         Plate prior;
         readonly Button read,update;
         double appliedScale=1;
-        internal IntakeWindow(StudioLibrary lib):base("制作图库　·　铁路标识"){
-            library=lib;
+        internal IntakeWindow(StudioLibrary lib,bool projectIcons=false):base("制作图库　·　铁路标识"){
+            library=lib;project=projectIcons;Text="制作图库　·　"+lib.Label;
             read=B("打开 CDR",96,()=>OpenSource(null),true);
             update=B("更新图稿",95,ChooseUpdate);
-            Bar.Controls.AddRange(new Control[]{read,update,pages,L("倍率",36),multiplier,B("应用",55,Rescale),B("整页",62,ShowSheet),B("适合",62,()=>{if(sheet.Visible)sheet.Fit();else View.Fit();}),ink,tint,mask});
+            Bar.Controls.AddRange(new Control[]{read,update,pages,L("倍率",56),multiplier,B("应用",55,Rescale),B("整页",62,ShowSheet),B("适合",62,()=>{if(sheet.Visible)sheet.Fit();else View.Fit();}),ink,tint,mask});
             Middle.Controls.Add(sheet);Middle.Controls.Add(oldView);
-            LeftPane.Width=222;Inspector.Width=278;
+            LeftPane.Width=256;Inspector.Width=322;queue.Width=222;shapes.Width=268;
             Head(LeftPane,"本页图稿　·　勾选入库");
             LeftPane.Controls.Add(queue);
             Row(LeftPane,B("全选",92,()=>CheckAll(true)),B("清空勾选",92,()=>CheckAll(false)));
@@ -49,7 +50,7 @@ namespace XYDSignTool.Rail
             target.DropDownStyle=ComboBoxStyle.DropDown;target.DropDownWidth=340;
             target.Items.AddRange(Sign.Names);target.Items.AddRange(lib.Templates.Where(t=>t.Base<0).Select(t=>t.Name).ToArray());
             target.AutoCompleteMode=AutoCompleteMode.SuggestAppend;target.AutoCompleteSource=AutoCompleteSource.ListItems;
-            Row(Inspector,L("图块名",58),target);Row(Inspector,L("状态名",58),title);
+            Row(Inspector,L("图块名",82),target);Row(Inspector,L("状态名",82),title);
             Row(Inspector,unlit,solo);
             width.AccessibleName="标识宽度（毫米）";height.AccessibleName="标识高度（毫米）";
             Row(Inspector,width,height);
@@ -58,7 +59,14 @@ namespace XYDSignTool.Rail
             Row(Inspector,type,zone,layer);Row(Inspector,rotate,locked,asset);
             Inspector.Controls.Add(value);Row(Inspector,L("字体",65),face);
             Row(Inspector,B("应用标注",108,ApplyPart,true),B("移除所选",108,RemoveParts));
-            Footer.Controls.AddRange(new Control[]{B("核对并批量入库",145,Commit,true),B("合并图库",103,MergeLibrary),B("查看图库目录",126,ShowFolder),B("取消",85,Cancel)});
+            if(!project)Footer.Controls.AddRange(new Control[]{
+                B("新建图库",95,()=>ChooseLibrary(true)),B("选择图库",95,()=>ChooseLibrary(false)),
+                B("核对并批量入库",145,Commit,true),B("合并图库",100,MergeLibrary),B("查看图库目录",126,ShowFolder)});
+            Footer.Controls.AddRange(new Control[]{B("仅存图标",108,SaveIcon,project),B("关闭",85,Cancel)});
+            if(project){
+                update.Visible=false;
+                Shown+=(s,e)=>OpenSource(null);
+            }
             Notice.Text="打开 CDR 或选择更新图稿。图块名可输入新名称，也可选择已有标识追加状态。";
             queue.ItemCheck+=(s,e)=>{if(!Syncing&&batch!=null)batch.Items[e.Index].Include=e.NewValue==CheckState.Checked;};
             queue.SelectedIndexChanged+=(s,e)=>{if(!Syncing)SelectItem(queue.SelectedIndex);};
@@ -85,6 +93,34 @@ namespace XYDSignTool.Rail
             };
             FormClosed+=(s,e)=>stop.Cancel();
         }
+        void ChooseLibrary(bool create){
+            if(loading)return;
+            if(prior!=null)throw new ArgumentException("更新图稿时不能切换图库。请先结束更新。");
+            if(!library.Switch(this,create))return;
+            Syncing=true;
+            string name=target.Text;target.Items.Clear();target.Items.AddRange(Sign.Names);
+            target.Items.AddRange(library.Templates.Where(t=>t.Base<0).Select(t=>t.Name).ToArray());
+            target.Text=name;Syncing=false;
+            Text="制作图库　·　"+library.Label;
+            Notice.Text="当前保存位置  "+library.Location;
+        }
+        void SaveIcon(){
+            if(batch==null||loading)throw new ArgumentException("请先打开图标 CDR。");
+            IEnumerable<Part> parts;
+            if(sheet.Visible){
+                var selected=sheet.Selected.Count>0?sheet.Selected.ToList():batch.Page.Items.ToList();
+                parts=StudioArtwork.Convert(selected,batch.Source,batch.Page.Page,appliedScale).Parts;
+            }else{
+                var selected=shapes.SelectedItems.Cast<Part>().ToList();
+                parts=selected.Count>0?selected:item.Plate.Parts.Where(p=>p.Type!=PartType.Background||p.Art.Any(a=>a.Paths.Count>1));
+            }
+            string name=StudioWindow.AskName(this,"图标名称 · "+library.Label,Path.GetFileNameWithoutExtension(batch.Source));
+            if(name==null)return;
+            var icon=StudioLibrary.Outline(parts,name);
+            library.AddIcon(icon);
+            Notice.Text="已保存矢量图标「"+name+"」到 "+library.Label+"。可在自由编辑中选用。";
+            if(project)Finish();
+        }
         void MergeLibrary(){
             if(loading||!Discard())return;
             using(var picker=new OpenFileDialog{Title="选择铁路图库",Filter="铁路标识图库|*.xydrail",RestoreDirectory=true}){
@@ -94,8 +130,8 @@ namespace XYDSignTool.Rail
                 next.Save();Finish();
             }
         }
-        static void ShowFolder(){
-            string dir=Path.GetDirectoryName(StudioLibrary.FileName);Directory.CreateDirectory(dir);
+        void ShowFolder(){
+            string dir=Path.GetDirectoryName(library.Location??StudioLibrary.FileName);Directory.CreateDirectory(dir);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir){UseShellExecute=true});
         }
         bool Discard()=>batch==null||!batch.Items.Any(v=>v.Include)||Ask(this,"切换图稿会清空当前未入库的标注，是否继续？");
@@ -138,7 +174,7 @@ namespace XYDSignTool.Rail
         }
         internal void Display(StudioBatch rows){
             batch=rows;item=null;Syncing=true;appliedScale=(double)multiplier.Value;
-            Text="制作图库　·　"+Path.GetFileName(rows.Source);
+            Text="制作图库　·　"+library.Label+"　/　"+Path.GetFileName(rows.Source);
             pages.Items.Clear();for(int n=1;n<=rows.Page.Count;n++)pages.Items.Add("第 "+n+" 页");
             pages.SelectedIndex=rows.Page.Page-1;
             queue.Items.Clear();shapes.Items.Clear();foreach(var it in rows.Items)queue.Items.Add(it,it.Include);
@@ -157,7 +193,7 @@ namespace XYDSignTool.Rail
         }
         void ShowSheet(){
             if(batch==null)return;oldView.Visible=false;sheet.Visible=true;View.Visible=false;
-            sheet.Fit();Notice.Text="向右框选需要的整块标识，然后点「框选新图稿」。";
+            sheet.Fit();Notice.Text=project?"框选图标后点击「仅存图标」，不框选则保存整页图形。":"向右框选需要的整块标识，然后点「框选新图稿」。";
         }
         void FromSelection(bool replace){
             if(batch==null)return;
@@ -253,7 +289,7 @@ namespace XYDSignTool.Rail
             if(prior!=null&&(!batch.Items.Any(v=>v.Include&&v.UpdateId==prior.Id)||batch.Items.Count(v=>v.Include)!=1))
                 throw new ArgumentException("更新图稿时请只选择一幅与原状态对应的图稿。");
             var lib=batch.Prepare(library,out var report);
-            if(!Ask(this,report+(prior!=null?"\n请确认新旧图稿和可编辑字段已核对。":"")+"\n确认保存到独立图库？"))return;
+            if(!Ask(this,"入库位置  "+library.Location+"\n"+report+(prior!=null?"\n请确认新旧图稿和可编辑字段已核对。":"")+"\n确认保存到独立图库？"))return;
             lib.Save();Finish();
         }
     }

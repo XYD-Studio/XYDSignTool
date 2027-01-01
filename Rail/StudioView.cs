@@ -10,7 +10,7 @@ namespace XYDSignTool.Rail
     internal sealed class PlateView:Control
     {
         internal Plate Plate;
-        internal bool Tint=true,Mask=true,OriginalInk;
+        internal bool Tint=true,Mask=true,OriginalInk,EdgeFit;
         internal Action<List<Part>> Pick;
         internal List<Part> Selection=new List<Part>();
         internal StudioLayout LayoutResult;
@@ -24,17 +24,26 @@ namespace XYDSignTool.Rail
         internal PlateView(){
             DoubleBuffered=true;ResizeRedraw=true;Cursor=Cursors.Cross;BackColor=Color.FromArgb(236,241,246);
         }
-        internal void Render(Plate p){
+        internal void Render(Plate p,double fineScale=1){
             Plate=p;LayoutResult=null;Error=null;
             try{
                 if(p!=null&&p.Parts.Count!=0){
                     var sign=new Sign(new RailTemplate{Plates={p}});
                     LayoutResult=StudioLayout.Compute(sign,p,p.W,p.H);
+                    LayoutResult.ApplyScale(fineScale);
                 }
             }catch(Exception e){Error=e.Message;}
             Invalidate();
         }
+        internal void ShowLayout(Plate plate,StudioLayout layout,string error=null){
+            Plate=plate;LayoutResult=layout;Error=error;Invalidate();
+        }
         internal void Fit(){drift=PointF.Empty;zoom=1;Invalidate();}
+        internal float FitScale=>(float)Math.Min((Width-(EdgeFit?16:58))/Plate.W,(Height-(EdgeFit?16:90))/Plate.H);
+        protected override void OnMouseDoubleClick(MouseEventArgs e){
+            base.OnMouseDoubleClick(e);
+            if(EdgeFit&&e.Button==MouseButtons.Left)Fit();
+        }
         protected override void OnMouseWheel(MouseEventArgs e){
             float f=Math.Max(.5f,Math.Min(12,zoom*(e.Delta>0?1.2f:1/1.2f)));
             drift=new PointF((e.X-Width/2)*(1-f/zoom)+drift.X*f/zoom,(e.Y-Height/2)*(1-f/zoom)+drift.Y*f/zoom);
@@ -64,16 +73,31 @@ namespace XYDSignTool.Rail
         }
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;bounds.Clear();
-            if(Plate==null||Width<80||Height<80)return;
-            float scale=zoom*(float)Math.Min((Width-58)/Plate.W,(Height-90)/Plate.H);
+            if(Plate==null){
+                TextRenderer.DrawText(g,Error??"正在生成预览…",Font,ClientRectangle,Color.DimGray,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);
+                return;
+            }
+            if(Width<80||Height<80)return;
+            float scale=zoom*FitScale;
             if(!(scale>0))return;
             float x=Width/2+drift.X,y=Height/2+drift.Y,w=(float)Plate.W*scale,h=(float)Plate.H*scale;
             string note=Sign.F(Math.Round(Plate.W,2))+" × "+Sign.F(Math.Round(Plate.H,2))+" mm";
             if(LayoutResult!=null)note+="    ·    图文 "+(LayoutResult.Factor*100).ToString("0.#")+"%";
-            g.DrawString(note,Font,Brushes.SlateGray,12,12);
+            if(!EdgeFit)g.DrawString(note,Font,Brushes.SlateGray,12,12);
             if(!Mask)g.DrawLine(Pens.SteelBlue,0,y+h/3,Width,y-h/3);
             using(var paper=new SolidBrush(Tint?Color.FromArgb(Plate.Color|unchecked((int)0xff000000)):Color.White))
                 if(Tint||Mask)g.FillRectangle(paper,x-w/2,y-h/2,w,h);
+            if(Plate.Double&&LayoutResult!=null&&(!Plate.Original||Plate.Standard)){
+                float offset=(float)LayoutResult.DividerOffset*scale;
+                if(Tint)using(var brush=new SolidBrush(Color.FromArgb(Plate.Paper(1)|unchecked((int)0xff000000))))
+                    if(Plate.Columns)g.FillRectangle(brush,x+offset,y-h/2,Math.Max(0,w/2-offset),h);
+                    else g.FillRectangle(brush,x-w/2,y-offset,w,Math.Max(0,h/2+offset));
+                float half=(float)Plate.RuleLength(Plate.Columns?Plate.H:Plate.W)*scale*.5f;
+                if(Plate.Divider>0)using(var pen=new Pen(Tint&&Plate.RuleColor==0xffffff?Color.White:Color.Black,Math.Max(1,(float)Plate.Divider*scale))){
+                    if(Plate.Columns)g.DrawLine(pen,x+offset,y-half,x+offset,y+half);
+                    else g.DrawLine(pen,x-half,y-offset,x+half,y-offset);
+                }
+            }
             g.DrawRectangle(Pens.SlateGray,x-w/2,y-h/2,w,h);
             var elements=LayoutResult?.Items;
             if(elements==null&&Plate.Original)
@@ -89,29 +113,34 @@ namespace XYDSignTool.Rail
                 float a=(float)c.Span*scale,b=(float)c.Rise*scale;
                 bounds[p]=new RectangleF(x+(float)c.X*scale-a/2,y-(float)c.Y*scale-b/2,a,b);
                 if(!Tint&&p.Type==PartType.Background)continue;
-                foreach(var ink in c.Ink){
-                    using(var path=new GraphicsPath(FillMode.Alternate)){
-                        foreach(var pts in ink.Paths){
-                            var q=new PointF[pts.Length/2];
-                            for(int i=0;i<pts.Length;i+=2){
-                                c.Point(pts[i],pts[i+1],out double u,out double v);
-                                q[i/2]=new PointF(x+(float)u*scale,y-(float)v*scale);
-                            }
-                            if(q.Length<2)continue;
-                            path.StartFigure();path.AddLines(q);if(ink.Closed||ink.Fill)path.CloseFigure();
-                        }
-                        var color=Color.FromArgb(ink.Color|unchecked((int)0xff000000));
-                        if(!Tint&&!(color.R>=185&&color.G<85&&color.B<80))color=Color.FromArgb(23,44,65);
-                        if(ink.Fill){using(var brush=new SolidBrush(color))g.FillPath(brush,path);}
-                        else using(var pen=new Pen(color,Math.Max(1,(float)(ink.Stroke*scale*c.H/p.H))))g.DrawPath(pen,path);
-                    }
-                }
+                PaintInk(g,c,x,y,scale,Tint);
             }
             using(var pen=new Pen(Color.Orange,2)){
                 foreach(var p in Selection)if(bounds.TryGetValue(p,out var r))g.DrawRectangle(pen,r.X-2,r.Y-2,r.Width+4,r.Height+4);
                 if(start.HasValue&&!pan)g.DrawRectangle(pen,Window);
             }
             if(Error!=null)g.DrawString(Error,Font,Brushes.Firebrick,10,Height-32);
+        }
+
+        internal static void PaintInk(Graphics g,Placed c,float x,float y,float scale,bool tint){
+            var p=c.Part;
+            foreach(var ink in c.Ink){
+                using(var path=new GraphicsPath(FillMode.Alternate)){
+                    foreach(var pts in ink.Paths){
+                        var q=new PointF[pts.Length/2];
+                        for(int i=0;i<pts.Length;i+=2){
+                            c.Point(pts[i],pts[i+1],out double u,out double v);
+                            q[i/2]=new PointF(x+(float)u*scale,y-(float)v*scale);
+                        }
+                        if(q.Length<2)continue;
+                        path.StartFigure();path.AddLines(q);if(ink.Closed||ink.Fill)path.CloseFigure();
+                    }
+                    var color=Color.FromArgb(c.Paint(ink.Color)|unchecked((int)0xff000000));
+                    if(!tint&&!(color.R>=185&&color.G<85&&color.B<80))color=Color.FromArgb(23,44,65);
+                    if(ink.Fill){using(var brush=new SolidBrush(color))g.FillPath(brush,path);}
+                    else using(var pen=new Pen(color,Math.Max(1,(float)(ink.Stroke*scale*c.H/p.H))))g.DrawPath(pen,path);
+                }
+            }
         }
     }
 
@@ -128,8 +157,11 @@ namespace XYDSignTool.Rail
             ShowInTaskbar=MinimizeBox=false;BackColor=Color.White;ForeColor=Color.FromArgb(28,51,78);
             AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
             ClientSize=new Size(1110,652);MinimumSize=new Size(960,600);Padding=new Padding(10);
-            LeftPane.Width=220;Inspector.Width=268;LeftPane.Dock=DockStyle.Left;Inspector.Dock=DockStyle.Right;
+            LeftPane.Width=252;Inspector.Width=308;LeftPane.Dock=DockStyle.Left;Inspector.Dock=DockStyle.Right;
             Bar.Dock=DockStyle.Top;Footer.Dock=DockStyle.Bottom;Bar.Height=Footer.Height=46;
+            Bar.WrapContents=Footer.WrapContents=true;
+            Bar.AutoSize=Footer.AutoSize=true;
+            Bar.AutoSizeMode=Footer.AutoSizeMode=AutoSizeMode.GrowAndShrink;
             Middle.Controls.Add(View);Controls.AddRange(new Control[]{Middle,Inspector,LeftPane,Notice,Bar,Footer});
             Shown+=(s,e)=>{var a=Screen.FromControl(this).WorkingArea;if(Width>a.Width||Height>a.Height){MinimumSize=Size.Empty;Bounds=a;}};
         }
@@ -138,9 +170,11 @@ namespace XYDSignTool.Rail
             var p=new FlowLayoutPanel{Height=36,Margin=Padding.Empty,WrapContents=false,AutoScroll=true};
             p.Controls.AddRange(items);return p;
         }
-        internal static Label L(string text,int width=74)=>new Label{Text=text,TextAlign=ContentAlignment.MiddleLeft,Width=width,Height=26,AutoEllipsis=true};
+        internal static Label L(string text,int width=74)=>new Label{
+            Text=text,TextAlign=ContentAlignment.MiddleLeft,Width=width,Height=28,AutoSize=true,
+            MinimumSize=new Size(width,28),MaximumSize=new Size(Math.Max(width,64),0),UseMnemonic=false};
         internal static Button B(string text,int w,Action action,bool primary=false){
-            var b=new Button{Text=text,Width=w,Height=30,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,
+            var b=new Button{Text=text,Width=w,Height=32,AutoSize=true,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,
                 BackColor=primary?Blue:Color.FromArgb(240,246,251),ForeColor=primary?Color.White:Blue};
             b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>{
                 try{action();}catch(Exception ex){MessageBox.Show(b.FindForm(),ex.Message,"铁路标识",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
@@ -154,10 +188,22 @@ namespace XYDSignTool.Rail
             new NumericUpDown{Width=w,Minimum=min,Maximum=max,DecimalPlaces=digits,Increment=step,Value=value};
         internal static CheckBox Flag(string title,bool on=false)=>new CheckBox{Text=title,AutoSize=true,Checked=on,Margin=new Padding(5,7,3,2)};
         internal static void Row(Control parent,params Control[] items){
-            var line=Line(items);line.Width=items.Sum(x=>x.Width+x.Margin.Horizontal)+6;line.Height=38;parent.Controls.Add(line);
+            var line=Line(items);line.AutoScroll=false;line.AutoSize=true;line.AutoSizeMode=AutoSizeMode.GrowAndShrink;
+            line.MinimumSize=new Size(0,38);parent.Controls.Add(line);
         }
         internal static void Head(Control pane,string text){
             var h=L(text,194);h.ForeColor=Blue;h.Height=30;h.Margin=new Padding(5,4,0,3);pane.Controls.Add(h);
+        }
+        internal static string AskName(IWin32Window owner,string caption,string initial){
+            using(var form=new Form{Text=caption,ClientSize=new Size(410,106),StartPosition=FormStartPosition.CenterParent,
+                FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
+                var field=new TextBox{Text=initial,Left=14,Top=14,Width=380,MaxLength=80};
+                var save=new Button{Text="保存",Top=55,Width=96,Left=193,Height=34,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="取消",Top=55,Width=96,Left=298,Height=34,DialogResult=DialogResult.Cancel};
+                form.Controls.AddRange(new Control[]{field,save,cancel});form.AcceptButton=save;form.CancelButton=cancel;
+                if(form.ShowDialog(owner)!=DialogResult.OK)return null;
+                string value=field.Text.Trim();Studio.Check(value,caption);return value;
+            }
         }
         internal static bool Ask(IWin32Window parent,string question)=>MessageBox.Show(parent,question,"铁路标识",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK;
         internal static ComboBox Fonts(int w){

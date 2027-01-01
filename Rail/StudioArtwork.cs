@@ -11,15 +11,6 @@ namespace XYDSignTool.Rail
             var p=new Part{Name=name,Type=type,W=100,H=100,Rotate=type==PartType.Arrow};
             p.Art.Add(new InkPath{Paths=paths.ToList()});return p;
         }
-        internal static IEnumerable<Part> Defaults(){
-            yield return Polygon("直行箭头",PartType.Arrow,new double[]{0,50,47,3,35,-9,9,17,9,-50,-9,-50,-9,17,-35,-9,-47,3});
-            yield return Polygon("右转箭头",PartType.Arrow,new double[]{-48,-50,-48,20,16,20,-1,37,12,50,50,11,12,-27,-1,-14,16,2,-30,2,-30,-50});
-            yield return Polygon("站台 · 列车",PartType.Icon,new double[]{-38,-25,-38,36,-28,46,28,46,38,36,38,-25,26,-33,38,-48,24,-48,14,-34,-14,-34,-24,-48,-38,-48,-26,-33},
-                new double[]{-28,24,28,24,28,0,-28,0},new double[]{-24,-10,-14,-10,-14,-20,-24,-20},
-                new double[]{14,-10,24,-10,24,-20,14,-20},new double[]{-14,32,14,32,14,37,-14,37});
-            yield return Polygon("出站口",PartType.Icon,new double[]{-48,-48,-48,48,22,48,22,26,11,26,11,37,-37,37,-37,-37,11,-37,11,-26,22,-26,22,-48},
-                new double[]{-23,6,25,6,12,19,20,27,48,0,20,-27,12,-19,25,-6,-23,-6});
-        }
         internal static PartType Classify(string text)=>text.Any(c=>c>=0x3400&&c<=0x9fff)?PartType.Chinese:
             text.Any(char.IsDigit)&&text.All(c=>char.IsLetterOrDigit(c)||"-–—".Contains(c))?PartType.Number:PartType.English;
         internal static Plate Convert(IEnumerable<Item> input,string file,int page,double scale){

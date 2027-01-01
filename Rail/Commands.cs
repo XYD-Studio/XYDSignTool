@@ -96,12 +96,52 @@ namespace XYDSignTool.Rail
             using(var f=new IntakeWindow(StudioLibrary.Open()))
                 if(Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f)==DialogResult.OK)Say("已保存。使用「插入标识」选择标识与状态。");
         });
-        [CommandMethod("XYD_RAIL_FREE",CommandFlags.NoBlockEditor)]
+        internal static Sign SelectedForFree(Drawing d,IEnumerable<ObjectId> ids){
+            Sign result=null;
+            foreach(var id in ids.Distinct()){
+                if(!(d.Tr.GetObject(id,OpenMode.ForRead) is BlockReference br))continue;
+                var sign=br.IsDynamicBlock?d.Load(id):Recovery.Read(d.Tr,br);
+                if(sign==null){
+                    if(!br.IsDynamicBlock&&Drawing.IsCoachRow(d.Get<BlockTableRecord>(br.BlockTableRecord)))
+                        throw new ArgumentException("所选为整组车厢位置标。自由编辑一次只能编辑一块独立标识。");
+                    continue;
+                }
+                if(result!=null)throw new ArgumentException("自由编辑一次只能修改一个标识。请只选一个标识，或取消选择后新建。");
+                result=sign;
+            }
+            return result;
+        }
+        internal static Sign ReadPreselection(Drawing d){
+            var pick=Doc.Editor.SelectImplied();
+            if(pick.Status!=PromptStatus.OK)return null;
+            var selected=SelectedForFree(d,pick.Value.GetObjectIds());
+            Doc.Editor.SetImpliedSelection(new ObjectId[0]);
+            return selected;
+        }
+        [CommandMethod("XYD_RAIL_FREE",CommandFlags.UsePickSet|CommandFlags.NoBlockEditor)]
         public void Free()=>Change(d=>{
-            var lib=ReadLibrary();Plate p=null;int kind=-1;string source=null;
+            Plate p=null;int kind=-1;string source=null;Sign editing=null;
+            void Begin(Sign existing){
+                p=StudioCopy.ForEdit(d,existing);
+                editing=existing;kind=existing.Standalone||existing.ConvertForFree?-1:existing.Kind;
+                source=existing.Custom?.Id;
+            }
+            var selected=ReadPreselection(d);
+            if(selected!=null)Begin(selected);
+            var lib=StudioLibrary.Free();
             while(true){
-                using(var f=new FreeEditor(lib,p,kind,source)){
+                using(var f=new FreeEditor(lib,p,kind,source,editing)){
                     var result=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
+                    if(f.EditRequested){
+                        p=f.Draft;
+                        try{
+                            var existing=One(d,true);
+                            if(p.Parts.Count>0&&!StudioWindow.Ask(null,"切换为编辑图中标识？当前草稿未保存的改动会丢失。"))continue;
+                            Begin(existing);
+                        }catch(OperationCanceledException){}
+                        catch(System.Exception ex){MessageBox.Show(ex.Message,"原位编辑");}
+                        continue;
+                    }
                     if(f.CopyRequested){
                         p=f.Draft;
                         try{
@@ -111,8 +151,8 @@ namespace XYDSignTool.Rail
                                 if(choice<0)continue;
                                 side=choice==0?-1:1;
                             }
-                            if(existing.CurrentPlate==null&&(existing.Mode=="split"||existing.Mode=="round")&&
-                               MessageBox.Show("自由编辑会把指引内容排入单一矩形牌面。原图分区和圆角保留在原标识上。继续复制？","复制指引",MessageBoxButtons.OKCancel)!=DialogResult.OK)continue;
+                            if(existing.CurrentPlate==null&&existing.Mode=="round"&&
+                               MessageBox.Show("自由编辑会把指引内容排入单一矩形牌面。圆角保留在原标识上。继续复制？","复制指引",MessageBoxButtons.OKCancel)!=DialogResult.OK)continue;
                             var copy=StudioCopy.Current(d,existing,true,side);
                             if(p.Parts.Count>0&&MessageBox.Show("用所选标识替换编辑中的副本？","自由编辑",MessageBoxButtons.OKCancel)!=DialogResult.OK)continue;
                             p=copy;kind=existing.Standalone||existing.Screen?-1:existing.Kind;source=existing.Custom?.Id;
@@ -121,8 +161,13 @@ namespace XYDSignTool.Rail
                         continue;
                     }
                     if(result!=DialogResult.OK||f.Result==null)return;
+                    if(editing!=null){
+                        var updated=editing.ApplyFree(f.Result.CurrentPlate);
+                        updated.Tint=f.Result.Tint;updated.Wipe=f.Result.Wipe;
+                        d.Replace(new[]{updated});Say("已原位更新所选标识。");return;
+                    }
                     var pt=Doc.Editor.GetPoint("\n指定标识中心点");if(pt.Status!=PromptStatus.OK)return;
-                    var m=f.Result;d.CurrentFonts(m);var def=d.Prepare(new[]{m})[m.Key];
+                    var m=f.Result;var def=d.Prepare(new[]{m})[m.Key];
                     d.Place(m,def,pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),d.Db.CurrentSpaceId);
                     return;
                 }
@@ -216,19 +261,35 @@ namespace XYDSignTool.Rail
         public void RemoveAll()=>Background(true,false);
         [CommandMethod("XYD_RAIL_CURVE",CommandFlags.UsePickSet)]
         public void Curve()=>Change(d=>{
-            var ids=Pick(true);var list=new List<Sign>();int texts=0;
+            var ids=Pick(true);var list=new List<Sign>();var words=new List<Entity>();
+            foreach(var id in ids){
+                var entity=d.Get<Entity>(id);
+                if(!(entity is BlockReference))words.Add(entity);
+            }
+            bool edges=false;
+            if(words.Count>0){
+                var prompt=new PromptKeywordOptions("\n普通文字转曲是否添加独立边线？");
+                prompt.Keywords.Add("Yes","Y","添加边线(Y)");
+                prompt.Keywords.Add("No","N","仅填充(N)");
+                prompt.Keywords.Default="No";prompt.AllowNone=true;
+                var answer=Doc.Editor.GetKeywords(prompt);
+                if(answer.Status==PromptStatus.Cancel||answer.Status==PromptStatus.Error)throw new OperationCanceledException();
+                edges=answer.StringResult=="Yes";
+            }
+            bool batch=ids.Length-words.Count>1;
             foreach(var id in ids){
                 Tick();
                 var obj=d.Get<Entity>(id);
                 if(obj is BlockReference br){
                     var s=br.IsDynamicBlock?d.Load(id):Recovery.Read(d.Tr,br);if(s==null||s.Mask==s.Full)continue;
                     var mask=s.Mask;
-                    if(!RailDialog.Curve(s))throw new OperationCanceledException();
+                    if(batch)s.Mask=s.Full;
+                    else if(!RailDialog.Curve(s))throw new OperationCanceledException();
                     if(mask!=s.Mask)list.Add(s);
-                }else{TextOutline.Convert(d,obj);texts++;}
+                }else TextOutline.Convert(d,obj,edges);
             }
             d.Replace(list,Tick);
-            Say("转曲完成，铁路标识 "+list.Count+" 个，普通文字 "+texts+" 个。");
+            Say("转曲完成，铁路标识 "+list.Count+" 个，普通文字 "+words.Count+" 个。");
         });
         [CommandMethod("XYD_RAIL_RESTORE",CommandFlags.UsePickSet)]
         public void Restore()=>Change(d=>{
@@ -243,15 +304,42 @@ namespace XYDSignTool.Rail
             d.Replace(list,Tick);
             Say("已恢复 "+list.Count+" 个铁路标识的文字。仅支持带有原文的标识，固定图形保持原样。");
         });
+        internal static string ChooseExport(){
+            var opt=new PromptKeywordOptions("\n选择转曲导出方式");
+            opt.Keywords.Add("C","C","转曲另存(C)");
+            opt.Keywords.Add("T","T","转曲+天正导出(T)");
+            opt.Keywords.Add("F","F","最终态另存(F)");
+            opt.Keywords.Add("B","B","最终态+天正导出(B)");
+            opt.Keywords.Default="C";opt.AllowNone=true;
+            var a=Doc.Editor.GetKeywords(opt);
+            if(a.Status==PromptStatus.None)return "C";
+            return a.Status==PromptStatus.OK?a.StringResult:null;
+        }
+        [CommandMethod("XYD_RAIL_EXPORT")]
+        public static void ExportMenu(){
+            // Prompt in the document context. Only the Tianzheng commands switch documents.
+            var choice=ChooseExport();
+            switch(choice){
+                case "C":SaveCopy(false);break;
+                case "F":SaveCopy(true);break;
+                case "B":case "T":
+                    if(!TianLoaded){Say(TianRequired);return;}
+                    Doc.SendStringToExecute(choice=="B"?"XYD_RAIL_FINALT3\n":"XYD_RAIL_T3\n",true,false,false);
+                    break;
+            }
+        }
         [CommandMethod("XYD_RAIL_OUT")]
-        public void Export()=>Execute(()=>{
+        public void Export()=>SaveCopy(false);
+        [CommandMethod("XYD_RAIL_FINAL")]
+        public void FinalCopy()=>SaveCopy(true);
+        static void SaveCopy(bool freeze)=>Execute(()=>{
             var doc=Doc;
-            using(var dialog=new SaveFileDialog{Title="另存全图铁路标识转曲副本",Filter="AutoCAD 2018 图形 (*.dwg)|*.dwg",
-                FileName=Path.GetFileNameWithoutExtension(doc.Name)+"_铁路标识转曲.dwg",OverwritePrompt=true,RestoreDirectory=true}){
+            using(var dialog=new SaveFileDialog{Title=freeze?"另存当前可见状态的转曲普通块":"另存全图铁路标识转曲副本",Filter="AutoCAD 2018 图形 (*.dwg)|*.dwg",
+                FileName=Path.GetFileNameWithoutExtension(doc.Name)+(freeze?"_铁路标识最终态.dwg":"_铁路标识转曲.dwg"),OverwritePrompt=true,RestoreDirectory=true}){
                 if(dialog.ShowDialog()!=DialogResult.OK)return;
                 if(Ap.DocumentManager.Cast<Document>().Any(d=>string.Equals(d.Name,dialog.FileName,StringComparison.OrdinalIgnoreCase)))
                     throw new IOException("请选择未打开的目标文件");
-                int count=Delivery.Copy(doc.Database,dialog.FileName,true,Tick);
+                int count=Delivery.Copy(doc.Database,dialog.FileName,true,Tick,null,freeze);
                 Say("副本已保存并重新打开核查，共 "+count+" 个标识。"+dialog.FileName);
             }
         });
@@ -265,10 +353,11 @@ namespace XYDSignTool.Rail
         public static void FinalTianzheng()=>StartTianzheng(true);
         [CommandMethod("XYD_RAIL_T3",CommandFlags.Session)]
         public static void Tianzheng()=>StartTianzheng(false);
+        const string TianRequired="未加载天正，请在天正中启动本命令。没有生成普通另存文件。";
+        static bool TianLoaded=>GetModuleHandle("tch_kernal.arx")!=IntPtr.Zero||GetModuleHandle("tch.dll")!=IntPtr.Zero;
         static void StartTianzheng(bool freeze)=>Execute(()=>{
             if(temporary!=null)throw new InvalidOperationException("天正导出正在进行");
-            if(GetModuleHandle("tch_kernal.arx")==IntPtr.Zero&&GetModuleHandle("tch.dll")==IntPtr.Zero)
-                throw new InvalidOperationException("未加载天正，请在天正中启动本命令。没有生成普通另存文件。");
+            if(!TianLoaded)throw new InvalidOperationException(TianRequired);
             source=Doc;
             finalState=freeze;
             var parent=Path.IsPathRooted(source.Name)?Path.GetDirectoryName(source.Name):null;

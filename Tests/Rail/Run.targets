@@ -7,5 +7,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)Fonts.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Adjust.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Recovery.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Revision.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)LayoutModes.cs" />
     </ItemGroup>
 </Project>

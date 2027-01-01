@@ -33,9 +33,14 @@ namespace XYDSignTool
         }
         internal static ObjectId Clone(Database src, ObjectId from, ObjectId to)
         {
-            var map = new IdMapping();
-            src.WblockCloneObjects(new ObjectIdCollection(new[] { from }), to, map, DuplicateRecordCloning.Ignore, false);
-            return map[from].Value;
+            using (var map = new IdMapping())
+            {
+                src.WblockCloneObjects(new ObjectIdCollection(new[] { from }), to, map, DuplicateRecordCloning.Ignore, false);
+                var id = map[from].Value;
+                if (id.IsNull || !id.IsValid || id.IsErased || id.Database != to.Database)
+                    throw new InvalidDataException("图框对象复制不完整，已取消插入。");
+                return id;
+            }
         }
         internal static void Paste(Database src, Transaction tr, BlockTableRecord def, FrameSheet sheet)
         {

@@ -51,8 +51,40 @@ namespace XYDSignTool.Rail
             }
         }
         internal int Index(Part p)=>BaseCount+Fields.IndexOf(p);
+        internal bool ConvertForFree=>CurrentPlate==null&&(OldGuide||Previous||!Studio.Compatible(Kind));
+        internal Sign ApplyFree(Plate draft){
+            if(CurrentPlate!=null)return RevisePlate(draft);
+            if(ConvertForFree){
+                var single=new Sign(new RailTemplate{Name=Title,Plates={draft}}){Id=Id,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Ordinary=Ordinary};
+                if(Mask!=0&&Mask==Full)single.Mask=single.Full;
+                return single;
+            }
+            // Keep the built-in pages and append the editable layout to this instance only.
+            var target=Custom==null?new RailTemplate{Name=Title,Base=Kind}:Studio.Clone(Custom);
+            int n=1;
+            do{draft.Name="自由编辑 "+n++;}while(Pages.Contains(draft.Name));
+            draft.Independent=true;target.Plates.Add(draft);
+            var next=Upgrade(target);next.Ordinary=Ordinary;next.State=next.Pages.Length-1;
+            next.Size[0]=draft.W;next.Size[1]=draft.H;
+            if(Mask!=0&&Mask==Full)next.Mask=next.Full;
+            return next;
+        }
+        internal Sign RevisePlate(Plate draft){
+            var target=Studio.Clone(Custom);draft.Id=CurrentPlate.Id;draft.Name=CurrentPlate.Name;
+            target.Plates[State-target.Offset]=draft;
+            var next=Upgrade(target);next.Ordinary=Ordinary;
+            next.Size[0]=draft.W;next.Size[1]=draft.H;
+            foreach(var q in draft.Parts){
+                next.Angles.Remove(q.Id);next.HiddenArrows.Remove(q.Id);
+                if(!q.IsText)continue;
+                int slot=next.Index(q);
+                next.Text[slot]=q.Value;next.Frozen[slot]=string.IsNullOrEmpty(q.Font)?null:q.Font;
+                if(Mask!=0&&Mask==Full)next.Mask|=BigInteger.One<<slot;
+            }
+            return next;
+        }
         internal Sign Upgrade(RailTemplate next){
-            var result=new Sign(next){Id=Id,Radius=Radius,WallColor=WallColor,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Size=(double[])Size.Clone()};
+            var result=new Sign(next){Ratios=Ratios,Id=Id,Radius=Radius,WallColor=WallColor,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Size=(double[])Size.Clone()};
             var oldPage=CurrentPlate;
             result.State=oldPage==null?State:next.Offset+next.Plates.FindIndex(p=>p.Id==oldPage.Id);
             if(result.State<0||oldPage!=null&&result.State<next.Offset)throw new InvalidOperationException("新模板缺少当前状态，已保留原图。");
@@ -96,6 +128,7 @@ namespace XYDSignTool.Rail
             internal Dictionary<string,double> Angles;
             [System.Runtime.Serialization.OptionalField] internal string[] Hidden;
             [System.Runtime.Serialization.OptionalField] internal double? Radius;
+            [System.Runtime.Serialization.OptionalField] internal Proportions Ratios;
         }
         static void Put(Transaction t,DBObject target,byte[] bytes,ObjectId pointer){
             Drawing.Write(target);
@@ -156,7 +189,7 @@ namespace XYDSignTool.Rail
                 Drawing.Write(blocks);var block=new BlockTableRecord{Name=name,Explodable=false};
                 pointer=blocks.Add(block);t.AddNewlyCreatedDBObject(block,true);Put(t,block,bytes,ObjectId.Null);
             }
-            var data=new Instance{Text=s.Text,Faces=s.Frozen,Cn=s.Cn,En=s.En,State=s.State,Size=s.Size,Mask=s.Mask.ToString(),
+            var data=new Instance{Ratios=s.Ratios,Text=s.Text,Faces=s.Frozen,Cn=s.Cn,En=s.En,State=s.State,Size=s.Size,Mask=s.Mask.ToString(),
                 Separate=s.Separate.ToString(),Tint=s.Tint,Wipe=s.Wipe,Routes=s.RouteData,Angles=s.Angles,Hidden=s.HiddenArrows.ToArray(),Radius=s.Radius,Hash=hash};
             Put(t,br,Studio.Bytes(data),pointer);
         }
@@ -172,7 +205,7 @@ namespace XYDSignTool.Rail
             if(s.Text.Length!=s.Map.Length||s.State<0||s.State>=s.Pages.Length||s.Frozen.Length!=s.Text.Length)
                 throw new InvalidDataException("随图标识字段不匹配。");
             s.ReadRoutes(data.Routes);
-            s.Radius=data.Radius??s.Radius;
+            s.Ratios=data.Ratios??s.Ratios;s.Radius=data.Radius??s.Radius;
             if(data.Hidden!=null)s.HiddenArrows.UnionWith(data.Hidden);
             foreach(var v in data.Angles)s.Angles[v.Key]=v.Value;
             return s;

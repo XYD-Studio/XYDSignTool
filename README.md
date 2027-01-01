@@ -2,11 +2,11 @@
 
 XYDSignTool 是一套面向 AutoCAD 2018-2026 的效率插件，主要用于铁路标识编辑、标识系统算量、图纸目录管理、批量出图、图框识别、统计测量和批量嵌图等制图流程。
 
-**铁路标识** · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
+**铁路标识** · [自由编辑与中英文对齐](Docs/自由编辑更新-1231G.md) · [使用与验收](Docs/铁路标识全套说明.md) · [增补 CDR 标识的 AI 交接文档](Docs/铁路标识AI交接.md)
 
-当前发布版 **[V2.3.2](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.3.2)**，程序集版本为 2.3.2.0。[CDR 导入与实测](Docs/CDR导入与实测.md) · [属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
+当前发布版 **[V2.3.2-RailStudio-1231G](https://github.com/XYD-Studio/XYDSignTool/releases/tag/V2.3.2-RailStudio-1231G)**，程序集版本为 2.3.2.0。[CDR 导入与实测](Docs/CDR导入与实测.md) · [属性图框制作与编辑](Docs/属性图框制作与编辑.md) · [V2.1.0 属性图框教程](Docs/V2.1.0发布说明.md) · [V1.8.2 更新说明](Docs/V1.8.2发布说明.md) · [V1.8.1 修复说明](Docs/V1.8.1发布说明.md) · [V1.8.0 发布说明](Docs/V1.8.0发布说明.md) · [V1.7.1 修复说明](Docs/V1.7.1发布说明.md) · [V1.7 发布说明及新功能用法](Docs/V1.7发布说明.md) · [清单、映射与曲线工具教程](Docs/V1.3使用教程.md)
 
-V2.3.2 修复了可编辑文字的对齐问题。导入 CDR 时会保留左对齐、居中、右对齐及同一文本框内各段的对齐方式。旧图需要重新导入受影响的文字。
+选中一块铁路标识后点「自由编辑」即可原位修改，未选中标识时可新建。支持上下或左右分栏、双色底板、可调分隔线、竖排、大数字和图标镜像。点击中文或英文可以单独设置这一对文字的对齐方式。
 
 安装或覆盖更新前请关闭所有 AutoCAD 窗口。[下载已发布版本](https://github.com/XYD-Studio/XYDSignTool/releases)
 
@@ -16,7 +16,7 @@ GitHub 仓库地址：<https://github.com/XYD-Studio/XYDSignTool>
 
 ## 功能概览
 
-- 铁路标识支持 59 种动态图块、243 个状态，可独立调整配色与底层遮罩、改字重排、转曲，并可通过天正导出动态或最终普通块。此模块独立于标识系统算量。
+- 铁路标识提供 62 种内置标识，支持独立项目图库和自由排版，可独立调整配色与底层遮罩、改字重排、转曲，并可通过天正导出动态或最终普通块。此模块独立于标识系统算量。
 
 - 图库中心：插入标识块、标准图框和自定义 DWG 图库中的命名图块，可按图库设置需要显示的图块。
 - 自定义图框识别：适配用户公司已有属性块图框，可配置块名前缀和图名、图号、比例、图幅字段映射。
@@ -148,13 +148,13 @@ ZF-XQ-01~03
 以下命令生成四段托管 DLL、两个原生组件和统一安装包。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.3.2
+powershell -ExecutionPolicy Bypass -File .\Packaging\Build-AutoCADPackage.ps1 -InstallerVersionLabel V2.3.2-RailStudio-1231G
 ```
 
 安装包输出：
 
 ```text
-Installer\Output\XYD_Toolkit_V2.3.2_AutoCAD2018-2026_Setup.exe
+Installer\Output\XYD_Toolkit_V2.3.2-RailStudio-1231G_AutoCAD2018-2026_Setup.exe
 ```
 
 ## 定制开发
