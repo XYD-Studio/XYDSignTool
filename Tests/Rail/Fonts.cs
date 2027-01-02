@@ -51,7 +51,7 @@ public class RailFonts
                 var boxes=ui.Controls.OfType<System.Windows.Forms.FlowLayoutPanel>()
                     .SelectMany(panel=>panel.Controls.OfType<System.Windows.Forms.FlowLayoutPanel>())
                     .SelectMany(row=>row.Controls.OfType<System.Windows.Forms.ComboBox>()).ToArray();
-                Assert(boxes.Length==2&&boxes[0].Items.Count==2&&boxes[1].Items.Count==34,"category list");
+                Assert(boxes.Length==2&&boxes[0].Items.Count==2&&boxes[1].Items.Count==36,"category list");
                 foreach(int group in new[]{1,0,1}){
                     boxes[0].SelectedIndex=group;
                     var ids=Sign.Kinds(group);

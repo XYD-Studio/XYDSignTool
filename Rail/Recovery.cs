@@ -127,7 +127,7 @@ namespace XYDSignTool.Rail
             if(s.Custom!=null&&s.Ordinary&&s.CurrentPlate==null){
                 // An extension can be displaying a stock state. Leave its other artwork out of the static deliverable.
                 var original=new Sign(s.Kind){Ratios=s.Ratios,Ordinary=true,State=s.State,Size=s.Size,Tint=s.Tint,Wipe=s.Wipe,
-                    Cn=s.Cn,En=s.En,Radius=s.Radius,WallColor=s.WallColor,Text=s.Text.Take(s.BaseCount).ToArray(),
+                    Cn=s.Cn,En=s.En,Corners=s.Corners,Inset=s.Inset,Radius=s.Radius,WallColor=s.WallColor,Text=s.Text.Take(s.BaseCount).ToArray(),
                     Frozen=s.Frozen.Take(s.BaseCount).ToArray(),Separate=s.Separate&((System.Numerics.BigInteger.One<<s.Custom.Offset)-1)};
                 original.Mask=s.Mask&original.Full;
                 foreach(var a in s.Routes)original.Routes[a.Key]=a.Value;

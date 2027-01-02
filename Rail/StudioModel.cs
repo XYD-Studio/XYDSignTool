@@ -35,6 +35,10 @@ namespace XYDSignTool.Rail
         public bool Rotate, Locked, Hidden;
         public double X,Y,W,H,Angle;
         public int Row, Group, Zone, Color=0xffffff;
+        [OptionalField] public int LocalRow, SourceSlot;
+        [OptionalField] public string[] NativeArt;
+        [OptionalField] public string InkText,InkFont;
+        [OptionalField] public bool Added;
         public List<InkPath> Art=new List<InkPath>();
         internal bool IsText=>Type==PartType.Chinese||Type==PartType.English||Type==PartType.Number;
         internal bool IsArt=>Type==PartType.Arrow||Type==PartType.Icon;
@@ -52,6 +56,9 @@ namespace XYDSignTool.Rail
         public int Page=1, Color=0x00796c;
         public double W=3000,H=800,A=500,Ratio=.8,Gap=.15,Space=.25,Margin=.15,RowGap=.15;
         public bool Double,Right,LowerRight,Original,Independent;
+        [OptionalField] public SectionLayout Sections;
+        [OptionalField] public double[] Corners;
+        [OptionalField] public List<double[]> FrameStripes;
         [OptionalField] public bool Columns;
         [OptionalField] public PlateFlow Flow;
         internal bool Vertical=>Flow!=PlateFlow.Horizontal;
@@ -71,7 +78,7 @@ namespace XYDSignTool.Rail
         public List<Part> Parts=new List<Part>();
         public override string ToString()=>Name;
         internal void Validate(){
-            Studio.Check(Name,"状态名");
+            Studio.Check(Name,"状态名");Sign.CheckRadii(Corners,W,H);
             if(!Original||Standard)Spec.Check();
             if(!Enum.IsDefined(typeof(PlateFlow),Flow))throw new ArgumentException("请选择排版方向。");
             if(!(Divider>=0&&Divider<(Columns?W:H)))throw new ArgumentException("分隔线过宽。");
@@ -99,12 +106,13 @@ namespace XYDSignTool.Rail
         public bool Unlit;
         public List<Plate> Plates=new List<Plate>();
         public override string ToString()=>Name;
-        internal int Offset=>Base<0?0:Sign.States[Base].Length;
+        [OptionalField] public bool OldGuide,Previous;
+        internal int Offset=>Base<0?0:Sign.BasePages(Base,OldGuide,Previous).Length;
         internal void Validate(){
             Studio.Check(Name,"图块名");
             if(Name.IndexOfAny("<>/\\\":;?*|,=\u0060".ToCharArray())>=0)throw new ArgumentException("图块名含 CAD 不支持的符号。");
             if(Base< -1||Base>=Sign.Names.Length||Plates.Count==0)throw new InvalidDataException("图库条目缺少有效标识或状态。");
-            var names=new HashSet<string>(Base<0?new string[0]:Sign.States[Base],StringComparer.OrdinalIgnoreCase);
+            var names=new HashSet<string>(Base<0?new string[0]:Sign.BasePages(Base,OldGuide,Previous),StringComparer.OrdinalIgnoreCase);
             foreach(var p in Plates){
                 p.Validate();
                 if(!names.Add(p.Name.Trim()))throw new ArgumentException(Name+" 中状态名重复："+p.Name);

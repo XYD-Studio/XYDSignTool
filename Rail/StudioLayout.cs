@@ -74,6 +74,13 @@ namespace XYDSignTool.Rail
             if(!p.IsText){c.W=p.W*height/p.H;c.Ink=p.Art;return c;}
             int i=c.Index=s.Index(p);
             c.Text=s.Text[i];List<double[]> loops;
+            if(spec==null&&p.InkText==c.Text&&p.InkFont==s.Face(i)&&p.Art.Count>0){
+                var all=p.Art.SelectMany(a=>a.Paths).ToList();
+                var xs=all.SelectMany(path=>path.Where((v,j)=>j%2==0)).ToArray();
+                var ys=all.SelectMany(path=>path.Where((v,j)=>j%2==1)).ToArray();
+                c.Composed=true;c.Ink=p.Art;c.Left=xs.Min();c.Bottom=ys.Min();c.Cap=height/(ys.Max()-c.Bottom);
+                c.W=(xs.Max()-c.Left)*c.Cap;return c;
+            }
             try{loops=Native.Rings(s.Face(i),c.Text,0);}
             catch(Exception e){throw new ArgumentException(p.Label+"「"+c.Text+"」 "+s.Face(i)+"  "+e.Message);}
             if(spec!=null&&p.Type==PartType.Number&&Proportions.Tail(c.Text)){
@@ -118,12 +125,53 @@ namespace XYDSignTool.Rail
         }
         internal static StudioLayout Compute(Sign s,Plate p,double width,double height){
             var result=new StudioLayout();
-            if(p.Original&&!p.Standard)result.Original(s,p,width,height);
+            if(p.Sections!=null)result.Regions(s,p);
+            else if(p.Original&&!p.Standard)result.Original(s,p,width,height);
             else result.Rows(s,p.Original?StudioCopy.StandardView(p):p,width,height);
             if(!p.Original||p.Standard)
                 foreach(var item in result.Items)
                     if(p.Paper(item.Part.Row)==0xffffff)item.Foreground=0;
             return result;
+        }
+        void Regions(Sign s,Plate p){
+            var data=p.Sections;
+            foreach(var q in p.Parts.Where(q=>q.Type==PartType.Background))Items.Add(Placed.Make(s,q,q.H));
+            foreach(var area in data.Areas){
+                var members=p.Parts.Where(q=>q.Zone==area.Id&&q.Type!=PartType.Background&&s.Visible(q)).ToList();
+                if(members.Count==0)continue;
+                bool reflow=area.Arrange||data.Mode==Arrangement.Whole&&!data.Positioned||
+                    members.Any(q=>q.Added||q.H<=0||q.IsText&&q.Value!=s.Text[s.Index(q)]);
+                if(!reflow||data.Mode==Arrangement.Manual){
+                    foreach(var q in members)Items.Add(Placed.Make(s,q,q.H>0?q.H:area.IconHeight,q.Type==PartType.Number&&Proportions.Tail(q.Value)&&q.InkText!=q.Value?p.Spec:null));
+                    continue;
+                }
+                double left=area.Left,right=area.Right;
+                double h=area.Top-area.Bottom;
+                if(data.Mode==Arrangement.Whole&&!data.Screen&&data.Areas.Count==3&&data.Areas.Any(a=>a.Id==0)){
+                    double third=p.W/3;
+                    left=area.Id==1?-p.W/2:area.Id==2?third/2:-third/2;
+                    right=left+third;
+                }
+                if(right<=left||h<=0)throw new ArgumentException(area.Name+"无可用空间，请调整尺寸或切换整版自动协调。");
+                double margin=area.Padding??p.Margin;
+                bool centred=p.Center||area.Id==0||data.Screen;
+                double desired=area.IconHeight;
+                if(area.Padding.HasValue&&centred)desired=(p.Vertical?right-left:h)/(1+2*margin);
+                var local=new Plate{A=Math.Max(1,desired),Flow=p.Flow,Margin=margin,Center=centred,
+                    Double=members.Any(q=>q.LocalRow==1)&&members.Any(q=>q.LocalRow==0),Gap=p.Gap,Space=p.Space,Ratio=1,
+                    RowGap=p.RowGap,Ratios=p.Ratios,Parts=members};
+                bool onlyLower=members.All(q=>q.LocalRow==1);
+                var sub=new StudioLayout();
+                sub.Rows(s,local,right-left,h,!onlyLower);
+                if(sub.Items.Any(v=>v.H<.01))throw new ArgumentException(area.Name+"空间不足，请调整尺寸或减少内容。");
+                Factor=Math.Min(Factor,sub.Factor);
+                foreach(var v in sub.Items){
+                    v.X+=(left+right)/2;v.Y+=(area.Bottom+area.Top)/2;
+                    if(v.Part.IsText&&area.Id>=3&&area.Id<=5&&data.Screen)v.Foreground=0xff0000;
+                    Items.Add(v);
+                }
+            }
+            if(Items.Count==0)throw new ArgumentException("请添加指引内容。");
         }
         sealed class Run
         {
@@ -182,7 +230,7 @@ namespace XYDSignTool.Rail
             if(right&&!vertical)foreach(var v in run.Items)v.X=run.Width-v.X;
             return run;
         }
-        void Rows(Sign s,Plate p,double width,double height){
+        void Rows(Sign s,Plate p,double width,double height,bool section=false){
             p.Spec.Check();
             bool vertical=p.Vertical;
             // A divider across the reading direction gives each section its own interval.
@@ -199,7 +247,7 @@ namespace XYDSignTool.Rail
                 double a=p.A*(k==0?1:p.Ratio);
                 var runs=new List<Run>();bands.Add(runs);
                 sizes[k]=a;
-                foreach(var group in p.Parts.Where(q=>q.Row==k&&s.Visible(q)&&q.Type!=PartType.Background).GroupBy(q=>q.Group)){
+                foreach(var group in p.Parts.Where(q=>(section?q.LocalRow:q.Row)==k&&s.Visible(q)&&q.Type!=PartType.Background).GroupBy(q=>q.Group)){
                     var run=MakeRun(s,p,group.ToList(),a);
                     runs.Add(run);
                     sizes[k]=Math.Max(sizes[k],run.Items.Max(v=>2*Math.Abs(v.Y)+(vertical?v.Span:v.Rise)));

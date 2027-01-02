@@ -14,16 +14,24 @@ namespace XYDSignTool.Rail
         internal static void Draw(PlateView view,Sign model){
             view.Tint=model.Tint;view.Mask=true;
             var current=model.CurrentPlate;
+            if(current?.Sections?.Changed(model.Size)==true){
+                using(var db=new Database(true,true))
+                using(var tr=db.TransactionManager.StartTransaction()){
+                    var draft=StudioCopy.ForEdit(new Drawing(db,tr),model);
+                    view.Render(draft);
+                }
+                return;
+            }
             if(current!=null){
-                var display=new Plate{W=model.Size[0],H=model.Size[1],Color=current.Color,Double=current.Double,Columns=current.Columns,Flow=current.Flow,
+                var display=new Plate{Corners=model.CornerRadii,FrameStripes=current.FrameStripes,Sections=current.Sections,W=current.Sections?.Screen==true?current.W:model.Size[0],H=current.Sections?.Screen==true?current.H:model.Size[1],Color=current.Color,Double=current.Double,Columns=current.Columns,Flow=current.Flow,
                     Divider=current.Divider,DividerLength=current.DividerLength,LowerColor=current.LowerColor,Original=current.Original,Standard=current.Standard};
                 var layout=StudioLayout.Compute(model,current,display.W,display.H);
-                layout.ApplyScale(model.Size[4]/100);
+                if(current.Sections?.Native!=true)layout.ApplyScale(model.Size[4]/100);
                 view.ShowLayout(display,layout);return;
             }
             var s=new Sign(model.Kind,model.OldGuide,model.Previous){
                 Cn=model.Cn,En=model.En,State=model.State,Size=(double[])model.Size.Clone(),Wipe=false,Tint=model.Tint,
-                WallColor=model.WallColor,Radius=model.Radius,Ratios=model.Ratios};
+                Corners=new double[4],Inset=model.Inset,WallColor=model.WallColor,Radius=model.Radius,Ratios=model.Ratios};
             s.Mask=s.Full;
             foreach(int i in s.Indices){s.Text[i]=model.Text[i];s.Frozen[i]=model.Frozen[i];}
             foreach(var kv in model.Routes)s.Routes[kv.Key]=kv.Value;
@@ -32,7 +40,7 @@ namespace XYDSignTool.Rail
                 var d=new Drawing(db,tr);
                 var def=d.Prepare(new[]{s})[s.Key];
                 var br=d.Place(s,def,Point3d.Origin,SymbolUtilityServices.GetBlockModelSpaceId(db));
-                var paper=new Plate{W=s.Size[0],H=s.Size[1],Color=0xffffff};
+                var paper=new Plate{Corners=model.CornerRadii,W=s.Size[0],H=s.Size[1],Color=0xffffff};
                 var layout=new StudioLayout();
                 foreach(ObjectId id in d.Get<BlockTableRecord>(br.BlockTableRecord)){
                     var e=d.Get<Entity>(id);
@@ -40,8 +48,13 @@ namespace XYDSignTool.Rail
                     Part p=null;
                     if(e is BlockReference child){
                         p=StudioCopy.ReadIcon(d,child,false);
+                        if(p!=null&&child.Name.StartsWith("XYD_RAIL_INK_"))p.Type=PartType.Fixed;
                         if(p!=null&&child.Color.ColorIndex==1)foreach(var fill in p.Art)fill.Color=0xff0000;
                     }else if(e is Solid||e is Polyline){
+                        if(s.Kind==45&&e is Polyline stripe&&stripe.NumberOfVertices==2){
+                            if(paper.FrameStripes==null)paper.FrameStripes=new System.Collections.Generic.List<double[]>();
+                            paper.FrameStripes.Add(new[]{stripe.GetPoint2dAt(0).Y,stripe.ConstantWidth});continue;
+                        }
                         var ext=e.GeometricExtents;var min=ext.MinPoint;var max=ext.MaxPoint;
                         double x=(max.X-min.X)/2,y=(max.Y-min.Y)/2;
                         if(x<=0||y<=0)continue;
@@ -52,7 +65,18 @@ namespace XYDSignTool.Rail
                         if(e is Polyline)p.Type=PartType.Fixed;
                     }
                     if(p==null)continue;
-                    paper.W=Math.Max(paper.W,2*Math.Abs(p.X)+p.W);paper.H=Math.Max(paper.H,2*Math.Abs(p.Y)+p.H);
+                    if(e is Polyline||e is Solid){
+                        paper.W=Math.Max(paper.W,2*Math.Abs(p.X)+p.W);paper.H=Math.Max(paper.H,2*Math.Abs(p.Y)+p.H);
+                        if(!s.Screen&&s.Mode!="split"&&s.Mode!="floor"&&s.Mode!="post"){
+                            if(e is Solid)paper.Color=p.Art[0].Color;
+                            continue;
+                        }
+                        if(s.Screen||s.Mode=="split"){
+                            if(paper.Sections==null)paper.Sections=new SectionLayout();
+                            if(e is Solid||!s.Tint){p.Color=p.Art[0].Color;paper.Sections.Backdrop.Add(p);}
+                            continue;
+                        }
+                    }
                     layout.Items.Add(new Placed{Part=p,X=p.X,Y=p.Y,W=p.W,H=p.H,Ink=p.Art});
                 }
                 view.ShowLayout(paper,layout);
@@ -112,7 +136,7 @@ namespace XYDSignTool.Rail
                 try{
                     read();Draw(view,model);
                     label.Text="实时预览   ·   "+Sign.F(Math.Round(view.Plate.W,2))+" × "+Sign.F(Math.Round(view.Plate.H,2))+
-                        " mm   ·   滚轮缩放，中键平移，双击适合窗口";
+                        " mm"+(view.IconHeight()>0?"   ·   实际图标高 a = "+Sign.F(Math.Round(view.IconHeight(),2))+" mm":"")+"   ·   滚轮缩放，中键平移";
                 }catch(Exception ex){view.ShowLayout(null,null,ex.GetBaseException().Message);}
                 finally{pending=false;}
             };

@@ -407,7 +407,7 @@ public static partial class RailRevision
                     }
                 }
             }
-            Check(n==275&&pieces.Count>25,"缺少全套样本或素材");
+            Check(n==279&&pieces.Count>25,"缺少全套样本或素材");
             Note("Candidates "+pieces.Count);pieces=Catalogue(pieces);
             File.WriteAllBytes(Path.Combine(Dir,"Icons.bin"),Studio.Bytes(pieces));
             Note("Icons "+pieces.Count+" from "+n+" samples\n"+string.Join("\n",pieces.Select(x=>x.Name+" "+x.Type)));

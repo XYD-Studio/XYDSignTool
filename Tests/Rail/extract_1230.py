@@ -4,7 +4,7 @@ from pathlib import Path
 import fitz
 from fontTools.ttLib import TTFont
 from shapely.geometry import Polygon
-from paths import parts, polyarc, S
+from paths import polyarc, S
 
 src=Path(sys.argv[1])
 pdf=fitz.open(src/'source.pdf')
@@ -27,16 +27,7 @@ def metric(word):
   if gly.numberOfContours:boxes.append((x+gly.xMin,gly.yMin,x+gly.xMax,gly.yMax))
   x+=font['hmtx'][name][0]
  return [max(b[j+2] for b in boxes)-min(b[j] for b in boxes) for j in (0,1)]
-def geometry(item,r):
- shape=Polygon()
- for seq in parts(item,r.x0,r.y1):
-  if len(seq)<3:continue
-  p=Polygon([(v.real,v.imag) for v in seq])
-  if not p.is_valid:p=p.buffer(0)
-  if p.area>.02:shape=shape.symmetric_difference(p)
- shape=shape.simplify(.23,preserve_topology=True)
- return [[polyarc(t.coords) for t in [p.exterior,*p.interiors]] for p in getattr(shape,'geoms',[shape]) if p.geom_type=='Polygon' and p.area>.04]
-def rgb(item):return sum(round(z*255)<<(16-8*i) for i,z in enumerate(item['fill']))
+from panel_geometry import geometry, rgb
 def words(r,scale):
  result=[]
  for t in texts:

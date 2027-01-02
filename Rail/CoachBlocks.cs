@@ -34,6 +34,40 @@ namespace XYDSignTool.Rail
                 if(Get<Entity>(item) is BlockReference br&&Sign.Metadata(br)!=null)yield return item;
             }
         }
+        internal Sign ChooseCoach(BlockReference row,Func<string[],int> choose){
+            var members=Members(row.BlockTableRecord).Select(id=>Get<BlockReference>(id))
+                .OrderBy(b=>b.Position.X).ToArray();
+            if(members.Length==0)throw new ArgumentException("此编组没有可编辑的车厢位置标。");
+            string Label(BlockReference member,int i){
+                var s=Sign.Read(member);
+                return (i+1)+"　"+s.Pages[s.State];
+            }
+            int index=choose(members.Select(Label).ToArray());
+            if(index<0)throw new OperationCanceledException();
+            var sign=Load(members[index].ObjectId);
+            sign.CoachContainer=row.ObjectId;
+            return sign;
+        }
+
+        // Delay isolation until the user commits. Copying a member to the editor
+        // or dismissing either dialog must not change the selected row.
+        internal void IsolateCoach(Sign sign){
+            if(sign.CoachContainer.IsNull)return;
+            var br=Get<BlockReference>(sign.CoachContainer);
+            var row=Get<BlockTableRecord>(br.BlockTableRecord);
+            Write(br);
+            var references=row.GetBlockReferenceIds(true,true);
+            if(br.IsNewObject||references.Count!=1||references[0]!=br.ObjectId){
+                var copy=NewCoachRow("编组");
+                using(var map=new IdMapping()){
+                    Db.DeepCloneObjects(new ObjectIdCollection(row.Cast<ObjectId>().ToArray()),copy,map,false);
+                    sign.Id=map[sign.Id].Value;
+                }
+                br.BlockTableRecord=copy;
+            }
+            br.RecordGraphicsModified(true);
+        }
+
         internal IEnumerable<ObjectId> SelectedRows(IEnumerable<ObjectId> selection,bool wipe,bool add){
             foreach(var id in selection){
                 var br=Get<BlockReference>(id);
@@ -60,7 +94,7 @@ namespace XYDSignTool.Rail
         // 82-way visibility action for every position is very costly on large sheets.
         IList<Sign> WithCoachCache(IList<Sign> batch,Action tick)
         {
-            var rows=batch.Where(s=>s.Mode=="coach"&&s.Size[0]==300&&s.Size[1]==200&&s.Size[4]==100
+            var rows=batch.Where(s=>s.Custom==null&&!s.RoundCorners&&s.Inset==null&&s.Mode=="coach"&&s.Size[0]==300&&s.Size[1]==200&&s.Size[4]==100
                 &&s.Cn==Sign.DefaultCn&&s.En==Sign.DefaultEn&&!s.Id.IsNull).ToList();
             if(rows.Count<6)return batch;
             int Index(Sign s)=>s.State+Sign.States[s.Kind].Length*s.Appearance;

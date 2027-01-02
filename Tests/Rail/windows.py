@@ -29,7 +29,7 @@ def windows():
    if d.mode=='post':height+=580;y-=290
    yield n,k,number,title,w,h,x,y,height
    n+=1
- assert n==275
+ assert n==279
 
 def script(first,last,sub='plots'):
  commands=['_.TILEMODE','1','_.OSMODE','0','_.WIPEOUTFRAME','0','_.ZOOM','_E','_.BACKGROUNDPLOT','0']

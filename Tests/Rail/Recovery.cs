@@ -135,7 +135,7 @@ public class RailRecoveryTests
                         if(s.Kind==19&&s.State==0&&example.IsNull)example=id;
                         Assert(!d.Get<BlockTableRecord>(br.BlockTableRecord).Explodable,"explode");
                     }
-                    Assert(count==275&&withText==187,"coverage "+count+"/"+withText);
+                    Assert(count==275&&withText==187||count==279&&withText==191,"coverage "+count+"/"+withText);
                     Log(tag,"PASS reopen "+count+" instances, "+withText+" records, "+styles+" styles");
                 });
                 int index=-1;
@@ -199,7 +199,7 @@ public class RailRecoveryTests
         try{
             Run(db,d=>{
                 var samples=Sign.Samples().ToArray();
-                Assert(samples.Length==275&&Sign.States.Sum(t=>t.Length)==239,"sample count");
+                Assert(samples.Length==279&&Sign.States.Sum(t=>t.Length)==243,"sample count");
                 for(int n=0;n<9;n++){
                     var s=new Sign(19){Tint=true};
                     s.Routes["01M"]=n.ToString()+"711";

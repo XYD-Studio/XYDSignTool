@@ -137,6 +137,7 @@ struct Builder {
     map<string,Group> groups;
     unordered_map<string,string> glyphs;
     Ratios spec;
+    double inset=-1;
     double wallRatio=1;
     int wallColor=-1;
     // Chain linear stretch and distance actions to realize the minimum in vanilla AutoCAD.
@@ -148,6 +149,8 @@ struct Builder {
             slots["a"+key]=num(a);slots["b"+key]=num(b);slots["c"+key]=num(t-a-b);
             t-=a+b;
         }
+        // First-generation groups use the original drawing's 0.15a fit.
+        if((kind==0||resource(15+kind*6).empty())&&inset>=0)t*=1.3/(1+2*inset);
         return t/h;
     }
     void emit(string id,double f) {
@@ -248,6 +251,8 @@ struct Builder {
             fields>>ws;
             if(!fields.eof()&&!(fields>>spec.cn>>spec.en>>spec.pair>>spec.digit>>spec.suffix))
                 throw runtime_error("标识比例参数不完整");
+            double custom;
+            if(fields>>custom)inset=custom;
         }
         for(auto& kv:groups)for(auto& l:kv.second.lines)l.suffix(spec.suffix);
         while(getline(values,options)) {

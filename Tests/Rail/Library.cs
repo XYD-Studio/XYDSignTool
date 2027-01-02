@@ -57,7 +57,7 @@ public class RailAll
         using(var tr=db.TransactionManager.StartTransaction()){
             var d=new Drawing(db,tr);
             var ids=d.All().ToList();
-            Check(ids.Count==275,"instances "+ids.Count);
+            Check(ids.Count==279,"instances "+ids.Count);
             foreach(var id in ids){
                 var br=d.Get<BlockReference>(id);
                 var s=d.Load(id,false);Drawing.Write(br);
@@ -88,7 +88,7 @@ public class RailAll
             }
             tr.Abort();
         }
-        Log("PASS 275");
+        Log("PASS 279");
     }
     // Rebuild only the uncoloured sample after an ink-only change.
     [CommandMethod("XYDINKTEST")]
@@ -96,7 +96,7 @@ public class RailAll
         var db=Ap.DocumentManager.MdiActiveDocument.Database;
         File.WriteAllText(Path.Combine(Dir,"all.txt"),"Ink test\n");
         try{
-            Run(db,d=>Check(d.PlaceLibrary(Point3d.Origin)==275,"instance count"));
+            Run(db,d=>Check(d.PlaceLibrary(Point3d.Origin)==279,"instance count"));
             db.UpdateExt(true);
             Delivery.Copy(db,PathOf("lib"),false);
             SetOpeningView("lib");

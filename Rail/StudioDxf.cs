@@ -11,7 +11,7 @@ namespace XYDSignTool.Rail
 {
     // Extend the native visibility table, its selection sets and grip actions together.
     // Each entity receives a unique handle, even if its text or contours are identical.
-    internal sealed class StudioDxf
+    internal sealed partial class StudioDxf
     {
         internal sealed class Record
         {
@@ -146,6 +146,52 @@ namespace XYDSignTool.Rail
                 }
             }
         }
+        // Use the source visibility state's frame and its own parameter list.
+        // Native actions keep working even if XYD is absent in the receiving CAD.
+        void AddEditedState(Plate p,int page,StringBuilder states){
+            var meta=p.Sections;
+            int begin=vis.Offset(303,meta.Page),finish=vis.Offset(303,meta.Page+1);
+            if(begin==finish)throw new InvalidDataException("缺少原始动态状态，保留原标识。");
+            var native=new Record("",vis.Body.Substring(begin,finish-begin));
+            var visible=new HashSet<string>(native.Many(332));
+            var source=content.Where(r=>visible.Contains(r.Handle)).ToList();
+            bool Control(Record r)=>r.Type=="ATTDEF"&&(Sign.Tags.Contains(r.Get(2))||r.Get(2)==Sign.SeparateTag);
+            var graphics=source.Where(r=>r.Type=="INSERT"||r.Type=="ATTDEF"&&!Control(r)).ToList();
+            var ids=source.Except(graphics).Select(r=>r.Handle).ToList();
+            var layout=StudioLayout.Compute(sign,p,p.W,p.H);
+            foreach(var group in layout.Items.GroupBy(c=>meta.Area(c.Part))){
+                var area=group.Key;
+                var origin=graphics.FirstOrDefault(r=>r.Get(2)==area.Binding);
+                if(origin==null){
+                    var tags=sign.Indices.Where(i=>i<sign.BaseCount&&sign.Page(i)==meta.Page&&SectionLayout.Zone(sign.Map[i][0])==area.Id)
+                        .Select(i=>sign.Map[i][1]).ToArray();
+                    origin=graphics.FirstOrDefault(r=>tags.Contains(r.Get(2)))??graphics.FirstOrDefault();
+                }
+                var attach=new List<string>();
+                foreach(var slot in group){
+                    var part=slot.Part;
+                    // Keep the original vector entities (including arcs) wherever possible.
+                    if(part.NativeArt!=null&&!part.Added&&meta.Mode==Arrangement.Local&&!area.Arrange&&
+                        !part.MirrorX&&!part.MirrorY&&slot.Angle==0&&Math.Abs(slot.X-part.X)<1e-6&&Math.Abs(slot.Y-part.Y)<1e-6){
+                        var art=graphics.Where(r=>part.NativeArt.Contains(r.Get(2))&&!ids.Contains(r.Handle)).ToArray();
+                        if(art.Length==part.NativeArt.Length){ids.AddRange(art.Select(r=>r.Handle));continue;}
+                    }
+                    slot.X=(slot.X-area.Dx)/area.Scale;slot.Y=(slot.Y-area.Dy)/area.Scale;
+                    slot.Scale(1/area.Scale);
+                    int start=payload.Count;
+                    var handles=Draw(slot,true).ToList();
+                    payload.RemoveRange(start,payload.Count-start);
+                    ids.AddRange(handles);
+                    attach.AddRange(handles);
+                }
+                if(origin!=null&&attach.Count>0){
+                    foreach(var action in records.Where(r=>(r.Type=="BLOCKMOVEACTION"||r.Type=="BLOCKSCALEACTION")&&r.Many(330).Contains(origin.Handle)))
+                        Attach(action,attach);
+                }
+            }
+            var actions=native.Many(333);
+            states.Append(T(303,page.ToString("00")+" "+p.Name)+T(94,ids.Count)+Many(332,ids)+T(95,actions.Length)+Many(333,actions));
+        }
         void Expand(){
             int start=vis.Offset(303);
             var first=vis.Body.Substring(start,vis.Offset(303,1)-start);
@@ -161,13 +207,14 @@ namespace XYDSignTool.Rail
             double width=sign.Standalone?sign.Size[0]:double.Parse(Sign.Library[sign.Kind][2],CultureInfo.InvariantCulture);
             double height=sign.Standalone?sign.Size[1]:double.Parse(Sign.Library[sign.Kind][3],CultureInfo.InvariantCulture);
             int page=sign.Custom.Offset;
-            if(!sign.Standalone){
+            if(!sign.Standalone&&sign.Custom.Plates.Any(p=>p.Sections?.Native!=true)){
                 double x=width/2,y=height/2;
                 string border=Entity("LWPOLYLINE",T(62,0)+T(100,"AcDbPolyline")+T(90,4)+T(70,1)+
                     XY(-x,-y)+XY(x,-y)+XY(x,y)+XY(-x,y),true,false);
                 Stretch(border,false);shared=shared.Concat(new[]{border}).ToArray();
             }
             foreach(var p in sign.Custom.Plates){
+                if(!sign.Standalone&&p.Sections?.Native==true){AddEditedState(p,++page,states);continue;}
                 var ids=shared.ToList();bool hidden=page>0;
                 if(sign.Tint){
                     if(!sign.Standalone){
@@ -205,7 +252,7 @@ namespace XYDSignTool.Rail
                 foreach(var c in layout.Items.OrderBy(x=>x.Part.Type==PartType.Background?0:1))ids.AddRange(Draw(c,hidden));
                 states.Append(T(303,(++page).ToString("00")+" "+p.Name)+T(94,ids.Count)+Many(332,ids)+T(95,initial.Many(333).Length)+Many(333,initial.Many(333)));
             }
-            string adjustment=records.First(r=>r.Type=="BLOCKLINEARPARAMETER"&&r.Get(300)==Sign.Props[4]).Get(90);
+            string adjustment=records.FirstOrDefault(r=>r.Type=="BLOCKLINEARPARAMETER"&&r.Get(300)==Sign.Props[4])?.Get(90);
             bool linked=false;
             foreach(var a in records.Where(r=>r.Type=="BLOCKSCALEACTION")){
                 if(sign.Standalone?a.Get(71)=="0":!linked&&a.Get(94)==adjustment&&
@@ -227,7 +274,9 @@ namespace XYDSignTool.Rail
             records[0].Body=Regex.Replace(records[0].Body,@"(?m)(\$HANDSEED\n  5\n)[^\n]+",m=>m.Groups[1].Value+(next+10).ToString("X"));
         }
         internal static void Build(Sign s,string name,string path){
-            var builder=new StudioDxf(s,name,path);builder.Expand();
+            var builder=new StudioDxf(s,name,path);
+            if(s.Custom!=null)builder.Expand();
+            if(s.RoundCorners)builder.RoundFrames();
             File.WriteAllText(path,string.Concat(builder.records),new UTF8Encoding(false));
         }
     }

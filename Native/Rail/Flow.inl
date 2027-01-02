@@ -153,7 +153,8 @@ void plate(Band& band,Layout& g,const string& key){
             aHeight=it.rect.h;aMid=it.rect.y+aHeight*.5;
         }
     }
-    const bool horizontal=captions==2&&aHeight>0&&(g.align=='L'||kind==41);
+    const bool doorSource=kind==30&&abs(spec.cn-.46)<1e-8&&abs(spec.en-.23)<1e-8&&abs(spec.pair-.8)<1e-8;
+    const bool horizontal=!doorSource&&captions==2&&aHeight>0&&(g.align=='L'||kind==41);
 
     for(auto& obj:g.items)if(obj.label){
         auto& l=*obj.label;
@@ -185,7 +186,7 @@ void plate(Band& band,Layout& g,const string& key){
             }else extra=max(extra,l.width()-r.w);
         }
     }
-    bool aligned=g.align=='L'||(kind==41&&key=="1");
+    bool aligned=!doorSource&&(g.align=='L'||(kind==41&&key=="1"));
     if(aligned){
         double base=0,actual=0;
         for(auto& item:g.items)if(item.label){
@@ -231,7 +232,7 @@ void plate(Band& band,Layout& g,const string& key){
     }
     double f=scale*fit(key,band.w,band.h,width*scale);
     const double shrink=min(width/(width+extra),height/(height+taller));
-    const double content=f*shrink;
+    const double content=f*shrink*(inset<0?1.:1.3/(1+2*inset));
     double cy=height*.5;
     if(kind==27)cy=2250;
     // The notice title belongs to the header, not the centre of the whole board.
@@ -457,23 +458,25 @@ void layoutAll(){
         if(!band.groups.empty()&&band.groups[0].sourceWidth>0){
             plate(band,band.groups[0],entry.first);continue;
         }
-        double norm=1,limit=1,main=0,mark=0,outer=0,inner=0,sidebar=0;
+        const double pad=inset<0?.15:inset;
+        double norm=inset<0?1:1e9,limit=1,main=0,mark=0,outer=0,inner=0,sidebar=0;
         for(auto& g:band.groups){
             orient(g);
             g.flow(spec);
-            norm=min(norm,band.h/(g.spanY+.30*g.icon+.18));
+            norm=min(norm,band.h/(g.spanY+2*pad*g.icon+.18));
             if(g.side){
                 sidebar=max(sidebar,g.width);
                 outer=max(outer,abs(g.edge));inner=inner?min(inner,abs(g.edge)):abs(g.edge);
             }else{
                 main=max(main,g.width);mark=max(mark,g.icon);
-                limit=max(limit,g.width+.30*g.icon+2.);
+                limit=max(limit,g.width+2*pad*g.icon+2.);
             }
         }
         if(inner>0)limit=max(limit,main+2*(sidebar+.30*mark+2));
         double f=norm*fit(entry.first,band.w,band.h,limit*norm,band.fixed+2*outer,inner,band.half!=0);
         for(auto& g:band.groups){
             double base=g.x-(g.side?(g.edge<0?g.width:0):g.width*.5)*f;
+            if(inset>=0&&g.side)base+=g.edge-(g.edge<0?-1:1)*pad*g.icon*f;
             double y=g.y-g.midY*f;
             if(g.side)y=g.y+(-mark*.5+g.icon*.5-g.midY)*f;
             for(auto& item:g.items){

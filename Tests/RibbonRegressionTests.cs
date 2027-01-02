@@ -82,7 +82,7 @@ namespace XYDSignTool.Tests
                     "standard frames are organized by family");
                 var batch = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "图框与出图").Source;
                 var frameButtons = batch.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().ToList();
-                Check((string)frameButtons.Single(b => b.Text == "制作属性图框").CommandParameter == "XYD_FRAME_CREATE " &&
+                Check((string)frameButtons.Single(b => b.Text == "制作图框").CommandParameter == "XYD_FRAME_CREATE " &&
                     (string)frameButtons.Single(b => b.Text == "图框编辑").CommandParameter == "XYD_TITLEBLOCK_EDIT ",
                     "frame creation and editing commands are bound");
                 log.AppendLine("PASS frame creation and editing Ribbon entries");
@@ -93,6 +93,8 @@ namespace XYDSignTool.Tests
                     !signCommands.Contains("XYD_EDIT"), "only the list center provides a Ribbon edit entry");
                 log.AppendLine("PASS sign center is the single Ribbon entry for editing signs");
                 var panel = ribbon.Tabs[2].Panels.Single(p => p.Source.Title == "绘图与文字").Source;
+                Check((string)buttons.Single(b=>b.Text=="复制属性").CommandParameter=="XYD_COPYATTR " &&
+                    (string)buttons.Single(b=>b.Text=="文字转属性").CommandParameter=="XYD_TEXT2ATTR ", "attribute commands");
                 var button = panel.Items.OfType<RibbonRowPanel>().SelectMany(row => row.Items).OfType<RibbonButton>().Single(b => b.Text == "PL 打断");
                 Check(button.Size == RibbonItemSize.Standard && button.ShowText && button.ShowImage && (string)button.CommandParameter == "XYD_PLBREAK ", "break button lost compact layout or command");
                 Check(IconFactory.GetVectorIcon("plbreak") != null, "break icon missing");
@@ -134,7 +136,9 @@ namespace XYDSignTool.Tests
                     var document = ((DockPanel)help.Content).Children.OfType<FlowDocumentScrollViewer>().Single().Document;
                     var text = new TextRange(document.ContentStart, document.ContentEnd).Text;
                     Check(help.Title.Contains("V" + typeof(HelpWindow).Assembly.GetName().Version.ToString(3)) &&
-                        text.Contains("XYD_RAIL_FREE") && text.Contains("XYD_RAIL_MAKE") && text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
+                        text.Contains("XYD_TEXT2ATTR") && text.Contains("XYD_COPYATTR") && text.Contains("汉仪中黑简") &&
+                        text.Contains("四角相同") && text.Contains("玻璃防撞条") && text.Contains("补票处") &&
+                        text.Contains("同步尺寸") && text.Contains("局部自适应") && text.Contains("XYD_RAIL_FREE") && text.Contains("XYD_RAIL_MAKE") && text.Contains("XYD_PL2HATCH") && text.Contains("XYD_CDRSIMPLIFY") &&
                         text.Contains("XYD_LOCK_SIGNS") && text.Contains("XYD_BATCHOLE") && text.Contains("22 种纸张") &&
                         text.Contains("XYD_FRAME_CREATE") && text.Contains("XYD_TITLEBLOCK_EDIT") &&
                         text.Contains("补签异常位置") && text.Contains("版本记录") &&

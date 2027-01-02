@@ -188,14 +188,16 @@ namespace XYDSignTool.Rail
                     f.ClientSize=new Size(578,Math.Max(494,Math.Min(760,Screen.PrimaryScreen.WorkingArea.Height-110)));
                     f.Row(Caption("选择方向会联动排列，随后可单独调整。已转曲文字修改后自动重新转曲。",512));
                 }
-                f.Row(Caption(s.Kind==21&&!s.Previous?"带时钟版式中，屏宽也用于设置无屏组合的时钟区域宽度（毫米）":s.Screen?"宽高对应单块静态牌，屏幕尺寸可单独设置（毫米）":s.Kind==60?"单牌填牌宽，组合填总宽度，两侧各占一半（毫米）":s.Mode=="split"?"填写总宽度，两块牌各占一半（毫米）":"尺寸以毫米计。图文比例 100 表示自动适配。",510));
+                f.Row(Caption(s.Kind==21&&!s.Previous?"带时钟版式中，屏宽也用于设置无屏组合的时钟区域宽度（毫米）":s.Screen?"宽高对应单块静态牌，屏幕尺寸可单独设置（毫米）":s.Kind==60?"单牌填牌宽，组合填总宽度，两侧各占一半（毫米）":s.Mode=="split"?"填写总宽度，两块牌各占一半（毫米）":"尺寸以毫米计。图文比例 100 表示自动适配，可大于 100。",510));
                 var fields=new Dictionary<int,TextBox>();
                 foreach(int i in s.Dims)fields.Add(i,new TextBox{Width=112,Text=Sign.F(s.Size[i])});
                 f.Row(Caption(Sign.Tags[0]),fields[0],Caption(Sign.Tags[1]),fields[1]);
                 if(s.Screen)f.Row(Caption(Sign.Tags[2]),fields[2],Caption(Sign.Tags[3]),fields[3]);
-                if(s.Fixed)foreach(var field in fields.Values)field.ReadOnly=true;
-                var radius=new TextBox{Width=112,Text=Sign.F(s.Radius)};
-                if(s.Mode=="round")f.Row(Caption("圆角半径"),radius,Caption("单位为毫米，输入 0 使用直角。",274));
+                if(s.Fixed)fields[0].ReadOnly=fields[1].ReadOnly=true;
+                var corners=new CornerPanel(s.CornerRadii);
+                var inset=new TextBox{Width=112,Text=s.CurrentPlate!=null?Sign.F(s.CurrentPlate.Margin):s.Inset.HasValue?Sign.F(s.Inset.Value):""};
+                f.Row(Caption("边距 × a"),inset,Caption("a 为实际图标高。留空沿用原稿。",270));
+                f.rows.Controls.Add(corners);
                 var tint=new CheckBox{Text="使用 CDR 配色",Checked=s.Tint,AutoSize=true};
                 var wipe=new CheckBox{Text="底层遮罩",Checked=s.Wipe,AutoSize=true};
                 f.Row(Caption("图文比例 (%)"),fields[4],tint,wipe);
@@ -235,6 +237,23 @@ namespace XYDSignTool.Rail
                         }catch(System.Exception ex){MessageBox.Show(f,ex.Message);}
                     };
                 }
+                if(s.StateSizes!=null&&!s.Ordinary&&!s.Fixed&&s.Pages.Length>1){
+                    var sync=new Button{Text="同步尺寸…",Width=130,Height=30};
+                    f.Row(sync,Caption("各状态独立保存，按需同步一次。",315));
+                    sync.Click+=(sender,e)=>{
+                        try{
+                            ReadPreview();
+                            using(var pick=new RailDialog("选择要同步尺寸的状态","同步一次")){
+                                pick.Row(Caption(string.Join("   ",s.Dims.Select(i=>Sign.Tags[i]+" "+Sign.F(s.Size[i]))),495));
+                                var list=new CheckedListBox{Width=493,Height=212,CheckOnClick=true};
+                                var pages=Enumerable.Range(0,s.Pages.Length).Where(i=>i!=s.State).ToArray();
+                                foreach(int i in pages)list.Items.Add(s.Pages[i]);
+                                pick.rows.Controls.Add(list);
+                                if(pick.Confirm())foreach(int i in list.CheckedIndices)s.StateSizes[pages[i]]=(double[])s.Size.Clone();
+                            }
+                        }catch(System.Exception ex){MessageBox.Show(f,ex.Message);}
+                    };
+                }
                 int fixedRows=f.rows.Controls.Count;
                 Action display=()=>{
                     while(f.rows.Controls.Count>fixedRows)f.rows.Controls[fixedRows].Dispose();
@@ -271,7 +290,23 @@ namespace XYDSignTool.Rail
                 Action pageChanged=null;
                 void ReadPreview(){
                     foreach(var field in fields)s.Size[field.Key]=double.Parse(field.Value.Text.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture);
-                    if(s.Mode=="round")s.Radius=double.Parse(radius.Text.Trim(),CultureInfo.InvariantCulture);
+                    double? pad=string.IsNullOrWhiteSpace(inset.Text)?(double?)null:double.Parse(inset.Text.Trim(),CultureInfo.InvariantCulture);
+                    if(pad.HasValue&&!(pad>=0&&pad<=100))throw new ArgumentException("边距系数应为 0 到 100。");
+                    if(s.CurrentPlate==null){
+                        if(!s.CornerRadii.SequenceEqual(corners.Values))s.Corners=corners.Values;
+                        s.Inset=pad;
+                    }else{
+                        var plate=s.CurrentPlate;
+                        if(!s.CornerRadii.SequenceEqual(corners.Values))plate.Corners=corners.Values;
+                        double margin=pad??.15;
+                        if(Math.Abs(plate.Margin-margin)>1e-7){
+                            if(plate.Sections?.Mode==Arrangement.Manual)throw new ArgumentException("完全手动状态请在自由编辑中调整位置。");
+                            plate.Margin=margin;
+                            if(plate.Sections!=null){
+                                foreach(var area in plate.Sections.Areas){area.Arrange=true;area.Padding=margin;}
+                            }
+                        }
+                    }
                     s.Tint=tint.Checked;s.Wipe=wipe.Checked;SaveWords();s.Validate();
                     if(s.CurrentPlate!=null)StudioLayout.Compute(s,s.CurrentPlate,s.Size[0],s.Size[1]);
                 }
@@ -280,10 +315,13 @@ namespace XYDSignTool.Rail
                     if(loading)return;
                     loading=true;
                     try{
-                        SaveWords();
+                        if(s.StateSizes!=null)ReadPreview();else SaveWords();
                         s.ChangeState(state.SelectedIndex);solo.Checked=s.Independent(s.State);
-                        if(s.Variable)foreach(int idx in s.Dims.Where(i=>i<4))if(!fields[idx].Modified)fields[idx].Text=Sign.F(s.Size[idx]);
+                        if(s.StateSizes!=null)foreach(int idx in s.Dims)fields[idx].Text=Sign.F(s.Size[idx]);
+                        else if(s.Variable)foreach(int idx in s.Dims.Where(i=>i<4))if(!fields[idx].Modified)fields[idx].Text=Sign.F(s.Size[idx]);
                         if(insert&&!s.Variable&&!fields[0].Modified){s.DefaultDimensions();fields[0].Text=Sign.F(s.Size[0]);}
+                        corners.LoadRadii(s.CornerRadii);
+                        inset.Text=s.CurrentPlate!=null?Sign.F(s.CurrentPlate.Margin):s.Inset.HasValue?Sign.F(s.Inset.Value):"";
                         display();pageChanged?.Invoke();
                     }catch(System.Exception ex){MessageBox.Show(f,ex.Message);state.SelectedIndex=s.State;}
                     finally{loading=false;}

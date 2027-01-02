@@ -18,7 +18,7 @@ for v in range(4):
     t.points,t.inserts,t.hidden,t.slots,t.layout={},{},{},[],[]
     panel=t.panel(w,h,0,(20,74,118))
     a,b=t.pair(panel,w,h,minw=20)
-    u=t.bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100)
+    u=t.bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=0)
     for param in (u,t.calibrated('0',a,b)):
         t.bl.scale(param,[])
     t.finish({'01 新建':panel},a,b)

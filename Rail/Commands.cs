@@ -57,6 +57,12 @@ namespace XYDSignTool.Rail
             if(set.Status!=PromptStatus.OK)throw new OperationCanceledException();
             return set.Value.GetObjectIds();
         }
+        static Sign Editable(Drawing d,BlockReference br){
+            if(br.IsDynamicBlock)return d.Load(br.ObjectId);
+            if(Drawing.IsCoachRow(d.Get<BlockTableRecord>(br.BlockTableRecord)))
+                return d.ChooseCoach(br,items=>RailDialog.Choose("车厢位置标 · 选择编组内成员（从左到右）",items));
+            return Recovery.Read(d.Tr,br);
+        }
         static Sign One(Drawing d,bool ordinary=false)
         {
             var opt=new PromptEntityOptions("\n选择铁路标识");
@@ -64,7 +70,7 @@ namespace XYDSignTool.Rail
             var result=Doc.Editor.GetEntity(opt);
             if(result.Status!=PromptStatus.OK)throw new OperationCanceledException();
             var br=d.Get<BlockReference>(result.ObjectId);
-            return (ordinary&&!br.IsDynamicBlock?Recovery.Read(d.Tr,br):d.Load(result.ObjectId))??
+            return (ordinary?Editable(d,br):d.Load(result.ObjectId))??
                 throw new InvalidOperationException("该块不含可恢复的铁路标识数据。");
         }
         [CommandMethod("XYD_RAIL_INSERT")]
@@ -100,12 +106,8 @@ namespace XYDSignTool.Rail
             Sign result=null;
             foreach(var id in ids.Distinct()){
                 if(!(d.Tr.GetObject(id,OpenMode.ForRead) is BlockReference br))continue;
-                var sign=br.IsDynamicBlock?d.Load(id):Recovery.Read(d.Tr,br);
-                if(sign==null){
-                    if(!br.IsDynamicBlock&&Drawing.IsCoachRow(d.Get<BlockTableRecord>(br.BlockTableRecord)))
-                        throw new ArgumentException("所选为整组车厢位置标。自由编辑一次只能编辑一块独立标识。");
-                    continue;
-                }
+                var sign=Editable(d,br);
+                if(sign==null)continue;
                 if(result!=null)throw new ArgumentException("自由编辑一次只能修改一个标识。请只选一个标识，或取消选择后新建。");
                 result=sign;
             }
@@ -114,16 +116,20 @@ namespace XYDSignTool.Rail
         internal static Sign ReadPreselection(Drawing d){
             var pick=Doc.Editor.SelectImplied();
             if(pick.Status!=PromptStatus.OK)return null;
-            var selected=SelectedForFree(d,pick.Value.GetObjectIds());
+            var ids=pick.Value.GetObjectIds();
             Doc.Editor.SetImpliedSelection(new ObjectId[0]);
-            return selected;
+            if(ids.Count(id=>d.Tr.GetObject(id,OpenMode.ForRead) is BlockReference)>1){
+                Say("请指定一个要编辑的标识。");
+                return One(d,true);
+            }
+            return SelectedForFree(d,ids);
         }
         [CommandMethod("XYD_RAIL_FREE",CommandFlags.UsePickSet|CommandFlags.NoBlockEditor)]
         public void Free()=>Change(d=>{
             Plate p=null;int kind=-1;string source=null;Sign editing=null;
             void Begin(Sign existing){
                 p=StudioCopy.ForEdit(d,existing);
-                editing=existing;kind=existing.Standalone||existing.ConvertForFree?-1:existing.Kind;
+                editing=existing;kind=existing.Standalone?-1:existing.Kind;
                 source=existing.Custom?.Id;
             }
             var selected=ReadPreselection(d);
@@ -164,7 +170,7 @@ namespace XYDSignTool.Rail
                     if(editing!=null){
                         var updated=editing.ApplyFree(f.Result.CurrentPlate);
                         updated.Tint=f.Result.Tint;updated.Wipe=f.Result.Wipe;
-                        d.Replace(new[]{updated});Say("已原位更新所选标识。");return;
+                        d.IsolateCoach(updated);d.Replace(new[]{updated});Say("已原位更新所选标识。");return;
                     }
                     var pt=Doc.Editor.GetPoint("\n指定标识中心点");if(pt.Status!=PromptStatus.OK)return;
                     var m=f.Result;var def=d.Prepare(new[]{m})[m.Key];
@@ -180,9 +186,9 @@ namespace XYDSignTool.Rail
             int n=d.PlaceLibrary(pt.Value.TransformBy(Doc.Editor.CurrentUserCoordinateSystem),Tick);
             Say("已插入 "+Sign.Names.Length+" 种标识，共 "+n+" 个示例。");
         });
-        [CommandMethod("XYD_RAIL_EDIT")]
+        [CommandMethod("XYD_RAIL_EDIT",CommandFlags.UsePickSet|CommandFlags.NoBlockEditor)]
         public void Edit()=>Change(d=>{
-            var s=One(d,true);
+            var s=ReadPreselection(d)??One(d,true);
             if(!s.Ordinary&&!s.Previous&&!s.OldGuide){
                 var next=ReadLibrary().Templates.FirstOrDefault(t=>s.Custom==null?t.Base==s.Kind:t.Id==s.Custom.Id&&t.Version>s.Custom.Version);
                 if(next!=null){
@@ -195,6 +201,7 @@ namespace XYDSignTool.Rail
                 }
             }
             if(!RailDialog.Edit(s,false,d))return;
+            d.IsolateCoach(s);
             var br=d.Get<BlockReference>(s.Id);
             if(s.Ordinary||s.Legacy||s.Key!=Sign.Read(br).Key||
                Sign.Metadata(d.Get<BlockTableRecord>(br.DynamicBlockTableRecord))!=s.Signature)

@@ -9,5 +9,6 @@
         <Compile Include="$(MSBuildThisFileDirectory)Recovery.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Revision.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)LayoutModes.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)FeatureTests.cs" />
     </ItemGroup>
 </Project>

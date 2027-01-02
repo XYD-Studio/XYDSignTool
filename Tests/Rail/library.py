@@ -111,6 +111,11 @@ add('出站口+站台号指引','split',3000,600,[(124868,124873)])
 add('便捷换乘','split',4000,600,[(124986,),(124906,124891),(124923,124938)],
  ['单牌','左出站／右换乘','左换乘／右出站'])
 add('无障碍电梯','plain',1500,400,[125144])
+# Append to keep the old state IDs, field positions and DWG type IDs.
+revise(13,[178,912,135204],variants+['左图标 · 中文两行'])
+revise(14,[168,919,135211],variants+['左图标 · 中英文各两行'])
+add('饮用水','plain',1600,600,[135191])
+add('补票处','plain',1600,600,[135188])
 # Per-group defaults. Clockwise from up (1..8), 0 hides, 9 = no such component.
 # Last two digits are arrow edge and icon/number edge (1 left, 2 right).
 routes={
@@ -161,4 +166,4 @@ def metadata_line(k):
  options=';'.join(routes.get(k,[]))
  samples=';'.join(str(i)+':'+s for i,_,s in views(k))
  return '|'.join([str(oldIndex),states,options,samples])
-assert sum(len(list(views(k))) for k in range(len(library)))==275
+assert sum(len(list(views(k))) for k in range(len(library)))==279

@@ -14,6 +14,9 @@ guides=json.loads(Path('guides.json').read_text('utf8'))
 assert not (catalog.keys() & guides['panels'].keys())
 catalog.update(guides['panels'])
 catalog.update(json.loads(Path('dec30.json').read_text('utf8')))
+delta=json.loads(Path('jan02.json').read_text('utf8'))
+catalog.update(delta['catalog'])
+for key,rows in delta['doors'].items():increment[key]['words']=rows
 increment['3183']['words']=guides['gap']
 increment['4552']['parts']=[p for p in increment['4552']['parts'] if p[0] in guides['business_layers']]
 def safety(c):return (c>>16)>=185 and (c>>8&255)<85 and (c&255)<80
@@ -105,7 +108,7 @@ def build():
  else:
   mid=panel(4000,1000,0,(35,25,22));right=panel(2000,1000,3000,(0,121,108));left=panel(2000,1000,-3000,(0,121,108))
   w,h,sw,sh=screenaxes(mid,left,right,[(False,True)]*2+[(True,False)]*2+[(True,True)]*2)
- u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100,desc='比例为 1 时，输入 100 恢复自动排版')
+ u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=0,desc='输入 100 恢复自动排版，可大于 100')
  states={}
  for i,n in enumerate(d.states,1):
   cur=mid.copy()
@@ -186,11 +189,6 @@ def finish(states,a,b):
  s=re.sub(r'(1001\nACAD\n1000\n)(汉仪中黑简|Arial)',lambda m:m[1]+('@cn@' if m[2]=='汉仪中黑简' else '@en@'),s)
  s=s.replace('WipeOut\n 90\n127\n','WipeOut|Product Desc: Object Enabler for WipeOut entity | Company: Autodesk, Inc. | WEB Address: www.autodesk.com\n 90\n2175\n')
  s=s.replace('283\n0\n360\n0\n 71\n2\n','283\n0\n290\n0\n360\n0\n 71\n2\n')
- if d.mode=='round':
-  for v,k in [(d.width*.5,'rw'),(d.height*.5,'rh')]:
-   for sign in (-1,1):
-    s=s.replace('\n'+str(sign*(v-16.123456))+'\n','\n@'+k+str(sign)+'@\n')
-  assert all('@'+axis+str(sign)+'@' in s for axis in ('rw','rh') for sign in (-1,1))
  if d.mode=='wall':
   for c in (0xfff100,0x00a1e9):s=s.replace('420\n'+str(c)+'\n','420\n@bg'+str(c)+'@\n')
  resources[10+6*template+variant]=s
@@ -242,7 +240,7 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
  fg=0xe0b282 if ref==1236 else 0xffffff
  if side in ('S','A','B'):fg=-1
  # In the last standalone platform layout the bilingual column ends at the number.
- record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')),*([0,'R'] if ref in (94678,124783,124850,124851) else []))
+ record('G',group,key,X,Y,base,fg,src['h'],int(d.mode=='gate' and side in ('L','R')),*([src['w'],'L'] if ref in (135204,135211) else [0,'R'] if ref in (94678,124783,124850,124851) else []))
  # Store each picture at its original offset. Text columns can then push arrows apart.
  for j,c,x,y,w,h,paths in art:
   tag='P'+str(j)
@@ -270,11 +268,14 @@ def objects(i,ref,side,key,t,origin=(0,0),moves=(),region='M'):
   record('D' if modern and j in arrows else 'A',tag,x,y,w,h)
  if not art and not lines:raise ValueError(ref)
  langName=next((v[0] for v in lines if not v[0].isascii()),'站台')
- numbers=0
+ numbers=0;line_count=collections.Counter()
  for word,x,y,w,h,dw,dh in sorted(lines,key=lambda v:(v[0].isascii(),v[1])):
   en=word.isascii()
   suffix='英文' if en else '中文'
   role=langName+str(int(en))
+  if ref in (135204,135211):
+   line_count[en]+=1;suffix+=str(line_count[en])
+   role='分行'+suffix+str(int(en))
   if kind==26 and word=='A':suffix='字母';role='检票'+side+'字母1'
   if word.isdigit():
    numbers+=1;suffix='编号'+('二' if numbers==2 else '')
@@ -364,7 +365,7 @@ def panelset():
  else:
   mid=panel(W,H,0,color(catalog[str(d.panels[0])]['bg']))
   w,h=pair(mid,W,H,minw=510 if d.mode=='gate' else 100)
- u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100)
+ u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=0)
  states={}
  for i,(name,panels) in enumerate(zip(d.states,d.panels),1):
   cur=mid.copy();key=str(i)
@@ -458,35 +459,6 @@ def artblock(ref,parts,role):
  inserts[e.dxf.handle]='P'+str(ref)+role
  return e
 
-def rounded(w,h,c):
- # Stretch two tangency points per corner. Radius is substituted before DXFIN.
- W,H=d.width/2,d.height/2
- r=16.123456
- pts=[(-W+r,-H),(W-r,-H),(W,-H+r),(W,H-r),(W-r,H),(-W+r,H),(-W,H-r),(-W,-H+r)]
- frame=bl.b.add_lwpolyline([(x,y,math.sqrt(2)-1 if n%2 else 0) for n,(x,y) in enumerate(pts)],'xyb',close=True,dxfattribs={'color':0})
- els=[frame]
- for par,hi,lo in [(w,[1,2,3,4],[0,5,6,7]),(h,[3,4,5,6],[0,1,2,7])]:
-  bl.stretch(par,[(frame,hi)]);bl.stretch(par,[(frame,lo)],point='Base')
- if tint:
-  def solid(q):
-   e=bl.b.add_solid(q);e.rgb=color(c);els.append(e);return e
-  mid=solid([(-W+r,-H),(W-r,-H),(-W+r,H),(W-r,H)])
-  stretch(w,[[mid]],[1,2]);stretch(w,[[mid]],[0,3],'Base')
-  stretch(h,[[mid]],[2,3]);stretch(h,[[mid]],[0,1],'Base')
-  for sx in (-1,1):
-   X=sx*W;U=sx*(W-r)
-   side=solid([(X,-H+r),(U,-H+r),(X,H-r),(U,H-r)])
-   stretch(h,[[side]],[2,3]);stretch(h,[[side]],[0,1],'Base')
-   bl.move(w,[side],point='End' if sx>0 else 'Base')
-   for sy in (-1,1):
-    Y=sy*H;V=sy*(H-r)
-    corner=bl.b.add_hatch();corner.set_solid_fill(color=0);corner.rgb=color(c)
-    corner.paths.add_polyline_path([(U,V,0),(X,V,(math.sqrt(2)-1)*sx*sy),(U,Y,0)],is_closed=True)
-    els.append(corner)
-    bl.move(w,[corner],point='End' if sx>0 else 'Base')
-    bl.move(h,[corner],point='End' if sy>0 else 'Base')
- return els
-
 def plates():
  global u
  W,H=d.width,d.height
@@ -505,7 +477,7 @@ def plates():
     strip=bl.b.add_solid([(x,-1180),(x+10,-1180),(x,-600),(x+10,-600)])
     strip.rgb=(int(251-abs(j-4.5)*13),)*3;pole.append(strip)
   bl.move(h,pole,point='Base');mid+=pole
- u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=100)
+ u=bl.param('图文微调图长',(0,0),(100,0),grip=False,mn=1,mx=0)
  states={};frames={};trains=[]
  for i,(title,ref) in enumerate(zip(d.states,d.panels),1):
   src=increment[str(ref)];key=str(i);group=f'{i:02}M'
@@ -514,7 +486,6 @@ def plates():
   framekey=(bg if tint else 0) if bg>=0 else -1
   if framekey not in frames:
    if bg<0:pn=[]
-   elif d.mode=='round':pn=rounded(w,h,bg)
    else:
     pn=panel(W,H,0,color(bg),False)
     stretch(w,[pn],[1,2]);stretch(w,[pn],[0,3],'Base')
@@ -530,6 +501,18 @@ def plates():
   layers=collections.defaultdict(list)
   for item in src['parts']:
    j=item[0]
+   if ref==2995 and j in (2996,2997):
+    # The two stripes belong to the frame. Keep their CDR edge inset and
+    # stroke width fixed, independently of both graphic scale parameters.
+    ys=[v[1] for poly in item[2] for ring in poly for v in ring]
+    y=(min(ys)+max(ys)-H)/2
+    stripe=bl.b.add_lwpolyline([(-W/2,y),(W/2,y)],dxfattribs={'color':0,'const_width':max(ys)-min(ys)})
+    if tint:stripe.rgb=color(item[1])
+    bl.stretch(w,[(stripe,[0])],point='Base')
+    bl.stretch(w,[(stripe,[1])])
+    bl.move(h,[stripe],point='End' if y>0 else 'Base')
+    cur.append(stripe)
+    continue
    # F stays fixed. R follows the right edge of a growing caption.
    role='A'
    if (1362<=j<=1369 or j in (2128,3184,3185,3152,3168,3025,3026,3057,3058,4552,4553)

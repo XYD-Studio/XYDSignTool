@@ -26,11 +26,11 @@ namespace XYDSignTool.Rail
             "/"+string.Join(",",HiddenArrows.OrderBy(x=>x,StringComparer.Ordinal))+"/"+F(Size[0])+"/"+F(Size[1])+"\n";
 
         // Keep the existing field order and native direction data of an extended built-in.
-        internal Sign(RailTemplate template):this(template.Base<0?3:template.Base){
+        internal Sign(RailTemplate template):this(template.Base<0?3:template.Base,template.OldGuide,template.Previous){
             template.Validate();Custom=template;
             var pages=new List<string>();var map=new List<string[]>();
             if(Standalone){Routes.Clear();Size=new[]{template.Plates[0].W,template.Plates[0].H,0,0,100};}
-            else{pages.AddRange(States[Kind]);map.AddRange(Map);}
+            else{pages.AddRange(Pages);map.AddRange(Map);}
             foreach(var plate in template.Plates){
                 int n=pages.Count;pages.Add(plate.Name);
                 if(plate.Independent)Separate|=BigInteger.One<<n;
@@ -51,21 +51,25 @@ namespace XYDSignTool.Rail
             }
         }
         internal int Index(Part p)=>BaseCount+Fields.IndexOf(p);
-        internal bool ConvertForFree=>CurrentPlate==null&&(OldGuide||Previous||!Studio.Compatible(Kind));
+        void InitializeSizes(Sign next,Plate draft){
+            next.StateSizes=StateSizes==null?new Dictionary<int,double[]>():Studio.Clone(StateSizes);
+            next.StateSizes[State]=(double[])Size.Clone();
+            if(draft.Sections?.Native==true){
+                next.Size=(double[])draft.Sections.Dimensions.Clone();
+                if(!Screen){next.Size[0]=draft.W;next.Size[1]=draft.H;}
+                foreach(var part in draft.Parts.Where(q=>q.IsText&&q.SourceSlot>0))
+                    if(Outlined(part.SourceSlot-1))next.Mask|=BigInteger.One<<next.Index(part);
+            }else{next.Size[0]=draft.W;next.Size[1]=draft.H;}
+            next.RememberSize();
+        }
         internal Sign ApplyFree(Plate draft){
             if(CurrentPlate!=null)return RevisePlate(draft);
-            if(ConvertForFree){
-                var single=new Sign(new RailTemplate{Name=Title,Plates={draft}}){Id=Id,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Ordinary=Ordinary};
-                if(Mask!=0&&Mask==Full)single.Mask=single.Full;
-                return single;
-            }
-            // Keep the built-in pages and append the editable layout to this instance only.
-            var target=Custom==null?new RailTemplate{Name=Title,Base=Kind}:Studio.Clone(Custom);
+            var target=Custom==null?new RailTemplate{Name=Title,Base=Kind,Previous=Previous,OldGuide=OldGuide}:Studio.Clone(Custom);
             int n=1;
             do{draft.Name="自由编辑 "+n++;}while(Pages.Contains(draft.Name));
             draft.Independent=true;target.Plates.Add(draft);
             var next=Upgrade(target);next.Ordinary=Ordinary;next.State=next.Pages.Length-1;
-            next.Size[0]=draft.W;next.Size[1]=draft.H;
+            InitializeSizes(next,draft);
             if(Mask!=0&&Mask==Full)next.Mask=next.Full;
             return next;
         }
@@ -73,7 +77,7 @@ namespace XYDSignTool.Rail
             var target=Studio.Clone(Custom);draft.Id=CurrentPlate.Id;draft.Name=CurrentPlate.Name;
             target.Plates[State-target.Offset]=draft;
             var next=Upgrade(target);next.Ordinary=Ordinary;
-            next.Size[0]=draft.W;next.Size[1]=draft.H;
+            InitializeSizes(next,draft);
             foreach(var q in draft.Parts){
                 next.Angles.Remove(q.Id);next.HiddenArrows.Remove(q.Id);
                 if(!q.IsText)continue;
@@ -84,7 +88,8 @@ namespace XYDSignTool.Rail
             return next;
         }
         internal Sign Upgrade(RailTemplate next){
-            var result=new Sign(next){Ratios=Ratios,Id=Id,Radius=Radius,WallColor=WallColor,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Size=(double[])Size.Clone()};
+            var result=new Sign(next){Ratios=Ratios,Id=Id,CoachContainer=CoachContainer,Corners=Corners,Inset=Inset,Radius=Radius,WallColor=WallColor,Tint=Tint,Wipe=Wipe,Cn=Cn,En=En,Size=(double[])Size.Clone()};
+            if(StateSizes!=null)result.StateSizes=new Dictionary<int,double[]>();
             var oldPage=CurrentPlate;
             result.State=oldPage==null?State:next.Offset+next.Plates.FindIndex(p=>p.Id==oldPage.Id);
             if(result.State<0||oldPage!=null&&result.State<next.Offset)throw new InvalidOperationException("新模板缺少当前状态，已保留原图。");
@@ -92,6 +97,7 @@ namespace XYDSignTool.Rail
             for(int i=0;i<Pages.Length;i++){
                 int k=Custom==null||i<Custom.Offset?i:next.Offset+next.Plates.FindIndex(x=>x.Id==Custom.Plates[i-Custom.Offset].Id);
                 if(k<0||k>=result.Pages.Length)continue;
+                if(StateSizes!=null&&StateSizes.TryGetValue(i,out var dims))result.StateSizes[k]=(double[])dims.Clone();
                 if(Independent(i))result.Separate|=BigInteger.One<<k;else result.Separate&=~(BigInteger.One<<k);
             }
             foreach(int i in Indices){
@@ -127,7 +133,10 @@ namespace XYDSignTool.Rail
             internal bool Tint,Wipe;
             internal Dictionary<string,double> Angles;
             [System.Runtime.Serialization.OptionalField] internal string[] Hidden;
-            [System.Runtime.Serialization.OptionalField] internal double? Radius;
+            [System.Runtime.Serialization.OptionalField] internal double? Radius,Inset;
+            [System.Runtime.Serialization.OptionalField] internal double[] Corners;
+            [System.Runtime.Serialization.OptionalField] internal int? Wall;
+            [System.Runtime.Serialization.OptionalField] internal Dictionary<int,double[]> Sizes;
             [System.Runtime.Serialization.OptionalField] internal Proportions Ratios;
         }
         static void Put(Transaction t,DBObject target,byte[] bytes,ObjectId pointer){
@@ -178,6 +187,10 @@ namespace XYDSignTool.Rail
                 }
                 s=one;
             }
+            if(s.Ordinary&&s.Standalone&&s.CurrentPlate?.Sections?.Native==true){
+                template=Studio.Clone(template);
+                template.Plates[0].Sections.Native=false;
+            }
             var bytes=Studio.Bytes(template);string hash=Studio.Hash(bytes);
             var blocks=(BlockTable)t.GetObject(br.Database.BlockTableId,OpenMode.ForRead);
             var name="XYD_RAIL_DEF_"+hash;
@@ -189,7 +202,8 @@ namespace XYDSignTool.Rail
                 Drawing.Write(blocks);var block=new BlockTableRecord{Name=name,Explodable=false};
                 pointer=blocks.Add(block);t.AddNewlyCreatedDBObject(block,true);Put(t,block,bytes,ObjectId.Null);
             }
-            var data=new Instance{Ratios=s.Ratios,Text=s.Text,Faces=s.Frozen,Cn=s.Cn,En=s.En,State=s.State,Size=s.Size,Mask=s.Mask.ToString(),
+            s.RememberSize();
+            var data=new Instance{Corners=s.Corners,Inset=s.Inset,Sizes=s.StateSizes,Wall=s.WallColor,Ratios=s.Ratios,Text=s.Text,Faces=s.Frozen,Cn=s.Cn,En=s.En,State=s.State,Size=s.Size,Mask=s.Mask.ToString(),
                 Separate=s.Separate.ToString(),Tint=s.Tint,Wipe=s.Wipe,Routes=s.RouteData,Angles=s.Angles,Hidden=s.HiddenArrows.ToArray(),Radius=s.Radius,Hash=hash};
             Put(t,br,Studio.Bytes(data),pointer);
         }
@@ -202,8 +216,20 @@ namespace XYDSignTool.Rail
             var s=new Sign(Studio.Read<RailTemplate>(bytes)){Id=br.ObjectId,State=data.State,Text=data.Text,Frozen=data.Faces,
                 Mask=BigInteger.Parse(data.Mask),Separate=BigInteger.Parse(data.Separate),Cn=data.Cn,En=data.En,
                 Tint=data.Tint,Wipe=data.Wipe,Size=data.Size};
+            // The additional duty-office state precedes existing user states. Shift just
+            // their field and state indices, including the per-instance masks and sizes.
+            if((s.Kind==13||s.Kind==14)&&s.BaseCount>4&&s.Text.Length==4+s.Fields.Count){
+                int shift=s.BaseCount-4;
+                s.Text=s.Text.Take(4).Concat(s.Map.Skip(4).Take(shift).Select(row=>row[3])).Concat(s.Text.Skip(4)).ToArray();
+                s.Frozen=s.Frozen.Take(4).Concat(new string[shift]).Concat(s.Frozen.Skip(4)).ToArray();
+                s.Mask=(s.Mask&15)|((s.Mask>>4)<<s.BaseCount);
+                s.Separate=(s.Separate&3)|((s.Separate>>2)<<3);
+                if(s.State>=2)s.State++;
+                if(data.Sizes!=null)data.Sizes=data.Sizes.ToDictionary(k=>k.Key>=2?k.Key+1:k.Key,v=>v.Value);
+            }
             if(s.Text.Length!=s.Map.Length||s.State<0||s.State>=s.Pages.Length||s.Frozen.Length!=s.Text.Length)
                 throw new InvalidDataException("随图标识字段不匹配。");
+            s.Corners=data.Corners;s.Inset=data.Inset;s.StateSizes=data.Sizes;s.WallColor=data.Wall??-1;
             s.ReadRoutes(data.Routes);
             s.Ratios=data.Ratios??s.Ratios;s.Radius=data.Radius??s.Radius;
             if(data.Hidden!=null)s.HiddenArrows.UnionWith(data.Hidden);

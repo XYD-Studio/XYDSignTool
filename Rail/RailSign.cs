@@ -17,6 +17,7 @@ namespace XYDSignTool.Rail
         static extern IntPtr LoadLibrary(string path);
         [DllImport(Lib,ExactSpelling=true)] static extern IntPtr RailMap(int kind);
         [DllImport(Lib,ExactSpelling=true)] static extern IntPtr RailLayout(int kind);
+        internal static string Layout(int kind)=>Marshal.PtrToStringUni(RailLayout(kind))??"";
         internal static HashSet<string> Arrows(int k){
             return new HashSet<string>(Marshal.PtrToStringUni(RailLayout(k)).Split('\n').Where(line=>line.StartsWith("D P"))
                 .Select(line=>"XYD_RAIL_CDR_"+line.Split(' ')[1].Substring(1)),StringComparer.OrdinalIgnoreCase);
@@ -48,7 +49,7 @@ namespace XYDSignTool.Rail
         internal static void Build(Sign s,string name,string path)
         {
             // Terminate the last field too. A cleared number or floor suffix is a valid empty row.
-            if(s.Custom!=null){StudioDxf.Build(s,name,path);return;}
+            if(s.Custom!=null||s.RoundCorners){StudioDxf.Build(s,name,path);return;}
             BuildBase(s,name,path);
         }
         internal static void BuildBase(Sign s,string name,string path){
@@ -116,11 +117,19 @@ namespace XYDSignTool.Rail
         internal Proportions Ratios=new Proportions();
         internal double Radius=16;
         internal int WallColor=-1;
-        internal string Options=>F(Radius)+" "+WallColor+" "+F(Mode=="wall"?Size[0]/Size[1]*.08:1)+" "+Ratios.Data;
+        internal string Options=>F(Radius)+" "+WallColor+" "+F(Mode=="wall"?Size[0]/Size[1]*.08:1)+" "+Ratios.Data+" "+F(Inset??-1);
         internal bool PlateSizes=>!Standalone&&Modes[Kind].Length>2&&Mode!="coach";
         internal bool Variable=>Custom!=null||PlateSizes||(!Previous&&(Kind==19||Kind==20||Kind==21||Kind==60));
         internal void ChangeState(int page)
         {
+            if(State==page)return;
+            if(StateSizes!=null){
+                RememberSize();
+                State=page;
+                if(StateSizes.TryGetValue(page,out var saved))Size=(double[])saved.Clone();
+                else{Size=InitialSize();DefaultDimensions();}
+                return;
+            }
             var before=(double[])Size.Clone();
             DefaultDimensions();
             var prior=Size;Size=(double[])before.Clone();
@@ -143,7 +152,8 @@ namespace XYDSignTool.Rail
         static readonly string[] OldGuideStates={"左右单号","左右双号","左双号直行／右单号","左单号／右双号直行"};
         internal readonly bool OldGuide;
         internal int TemplateIndex=>OldGuide?Library.Length:Previous?int.Parse(Variants[Kind][0]):Kind;
-        internal string[] Pages=>CustomPages??(OldGuide?OldGuideStates:Previous?Variants[Kind][1].Split(','):States[Kind]);
+        internal static string[] BasePages(int kind,bool old,bool previous)=>old?OldGuideStates:previous?Variants[kind][1].Split(','):States[kind];
+        internal string[] Pages=>CustomPages??BasePages(Kind,OldGuide,Previous);
         internal readonly string[][] Map;
         internal string[] Text;
         internal string[] Frozen;
@@ -152,7 +162,7 @@ namespace XYDSignTool.Rail
         internal int State;
         internal string Cn=DefaultCn,En=DefaultEn;
         internal bool Tint;
-        internal ObjectId Id;
+        internal ObjectId Id,CoachContainer;
         internal BigInteger Full => (BigInteger.One<<Map.Length)-1;
         internal IEnumerable<int> Indices => Enumerable.Range(0,Map.Length);
         internal IEnumerable<int> Dims => Screen?new[]{0,1,2,3,4}:new[]{0,1,4};
@@ -165,8 +175,14 @@ namespace XYDSignTool.Rail
             Frozen=new string[Map.Length];
             Size=Library[k].Skip(2).Take(4).Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).Concat(new[]{100d}).ToArray();
         }
+        internal double[] InitialSize()=>Library[Kind].Skip(2).Take(4).Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).Concat(new[]{100d}).ToArray();
+        internal Dictionary<int,double[]> StateSizes;
+        internal void RememberSize(){
+            if(StateSizes!=null)StateSizes[State]=(double[])Size.Clone();
+        }
         internal void DefaultDimensions()
         {
+            if(CurrentPlate?.Sections?.Native==true){Size=(double[])CurrentPlate.Sections.Dimensions.Clone();return;}
             if(CurrentPlate!=null){Size[0]=CurrentPlate.W;Size[1]=CurrentPlate.H;return;}
             if(Custom!=null)Size[1]=double.Parse(Library[Kind][3],CultureInfo.InvariantCulture);
             if(PlateSizes){
@@ -215,20 +231,21 @@ namespace XYDSignTool.Rail
         internal void Validate()
         {
             Ratios.Check();
+            CheckRadii(CornerRadii,Mode=="split"?Size[0]/2:Size[0],Size[1]);
+            if(Screen)CheckRadii(CornerRadii,Size[2],Size[3]);
+            if(Inset.HasValue&&!(Inset>=0&&Inset<=100))throw new ArgumentException("边距系数应为 0 到 100。");
             foreach(int i in Dims){
                 double min=i==4?1:Standalone||PlateSizes?20:i%2==1?80:100;
-                if(Mode=="round"&&!(Radius>=0&&Radius<=Math.Min(100,Math.Min(Size[0],Size[1])*.5)))
-                    throw new ArgumentException("圆角半径须在 0 至 100 毫米之间，且不超过短边的一半");
                 if(Mode=="floor"&&i<2)min=i==0?750:1250;
                 if(Mode=="split"&&i==0)min=200;
                 if(Mode=="gate"&&i==0)min=Kind==1?500:510;
-                if(!(Size[i]>=min && Size[i]<=(i==4?100:10000000)))
-                    throw new ArgumentException(Tags[i]+" 最小值 "+min+(i==4?"，最大值 100":""));
+                if(!(Size[i]>=min && Size[i]<=10000000))
+                    throw new ArgumentException(Tags[i]+" 最小值 "+min);
             }
         }
         // Only the definition geometry affects sharing. Transform and independent flags belong to the instance.
         internal IEnumerable<string> Lines=>Indices.Select(i=>Text[i]+(Outlined(i)||Frozen[i]!=null?"\t"+(Frozen[i]??(Map[i][2].EndsWith("1")?En:Cn)):""));
-        internal string Key=>(Mode=="coach"?"":"R4/"+Ratios.Data+"\n")+StudioKey+LayoutVersion+StoredKey+(Mode=="round"||Mode=="wall"?"\n"+Options:"");
+        internal string Key=>(Mode=="coach"&&!RoundCorners&&!Inset.HasValue&&Size[4]<=100?"":"R5/"+FrameKey+"/"+Ratios.Data+"\n")+StudioKey+LayoutVersion+StoredKey+(Mode=="round"||Mode=="wall"?"\n"+Options:"");
         string StoredKey=>string.Join("\n",new[]{Kind.ToString(),(4+Appearance).ToString(),Mask.ToString(),Cn,En}.Concat(Lines));
         internal string Signature {
             get {
@@ -271,7 +288,7 @@ namespace XYDSignTool.Rail
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(StoredKey));
             if(encoded.Length>14600)throw new ArgumentException("这个标识的总文字过长");
             return unchecked((int)(uint)(Separate&uint.MaxValue))+"|"+string.Join(",",Size.Select(F))+"|"+encoded+"|"+State+"|"+F(Radius)+"|"+WallColor+
-                (Previous||OldGuide?"":"|R3|"+RouteData+"|"+Ratios.Data);
+                (Previous||OldGuide?"":"|R3|"+RouteData+"|"+Ratios.Data)+FrameData;
         }
         internal void Save(BlockReference br)
         {
@@ -287,10 +304,13 @@ namespace XYDSignTool.Rail
         {
             if(meta==StudioRecord.Key)return StudioRecord.Load(br);
             var items=meta.Split('|');
+            string frame=items.Last().StartsWith("F1:")?items.Last():null;
+            if(frame!=null)Array.Resize(ref items,items.Length-1);
             var fields=Encoding.UTF8.GetString(Convert.FromBase64String(items[2])).Split('\n');
             int kind=int.Parse(fields[0]);
             var s=new Sign(kind,kind==22&&fields.Length==5+32,items.Length<7){Id=br.ObjectId,Tint=(int.Parse(fields[1])&1)!=0,Legacy=int.Parse(fields[1])<4,Wipe=int.Parse(fields[1])<4||(int.Parse(fields[1])&2)!=0,Mask=long.Parse(fields[2]),Cn=fields[3],En=fields[4],
                 Text=fields.Skip(5).ToArray(),Separate=int.Parse(items[0]),Size=items[1].Split(',').Select(v=>double.Parse(v,CultureInfo.InvariantCulture)).ToArray()};
+            if(frame!=null)s.ReadFrame(frame);
             if(items.Length>=7){
                 if(items[6]!="R3"||items.Length<8||items.Length>9)throw new InvalidDataException("需要更新版本的铁路标识插件");
                 s.ReadRoutes(items[7]);
@@ -301,7 +321,7 @@ namespace XYDSignTool.Rail
             }
             // Earlier DWGs contain only the original visibility states. Append new
             // slots from a linked state, including its outline flag and frozen font.
-            if(kind==19&&s.Text.Length==14&&s.Map.Length==16){
+            if(kind==19&&s.Text.Length==14&&s.Map.Length==16||(kind==13||kind==14)&&s.Text.Length==4&&s.Map.Length>4){
                 int oldCount=s.Text.Length;
                 bool allOutlined=oldCount>0&&s.Mask==(1L<<oldCount)-1;
                 Array.Resize(ref s.Text,s.Map.Length);
@@ -361,11 +381,13 @@ namespace XYDSignTool.Rail
         {
             var attrs=Attributes(tr,br);
             var before=(double[])Size.Clone();
-            int previous=State;
+            int previous=State;string oldFrame=FrameKey;
             Parameters(br,false);
             bool write=false;
             if(Variable&&State!=previous){
-                int page=State;State=previous;ChangeState(page);write=true;
+                int page=State;State=previous;
+                if(StateSizes!=null)Size=(double[])before.Clone();
+                ChangeState(page);write=true;
             }
             foreach(int i in Dims) {
                 if(!attrs.TryGetValue(Tags[i],out var at))continue;
@@ -387,12 +409,12 @@ namespace XYDSignTool.Rail
                 for(int page=0;page<Pages.Length;page++)if((bits&(BigInteger.One<<page))==0&&Independent(page))Sync(page,false);
                 write=true;
             }
-            rebuild=!original.SequenceEqual(Text);
+            rebuild=FrameKey!=oldFrame||!original.SequenceEqual(Text);
             foreach(int i in Indices)if(attrs.TryGetValue(Map[i][1],out var a)&&original[i]!=a.TextString){
                 Edit(i,a.TextString,false);rebuild=true;
             }
             if(Mode=="wall"&&(Math.Abs(Size[0]-before[0])>.001||Math.Abs(Size[1]-before[1])>.001))rebuild=true;
-            if(Fixed&&(Size[0]!=2000||Size[1]!=400||Size[4]!=100)){DefaultDimensions();Size[4]=100;write=true;}
+            if(Fixed&&(Size[0]!=2000||Size[1]!=400)){DefaultDimensions();write=true;}
             Validate();
             if(write){Drawing.Write(br);Parameters(br,true);}
             if(Custom!=null&&(Size[0]!=before[0]||Size[1]!=before[1]))rebuild=true;

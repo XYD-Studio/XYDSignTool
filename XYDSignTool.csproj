@@ -125,6 +125,8 @@
     <Compile Include="BatchTools\TitleBlockModel.cs" />
     <Compile Include="BatchTools\TitleBlockRecognitionSettings.cs" />
     <Compile Include="BatchTools\TitleBlockRecognitionWindow.cs" />
+    <Compile Include="Core\AttributeTools.cs" />
+    <Compile Include="Core\TextAttributes.cs" />
     <Compile Include="Core\BlockManager.cs" />
     <Compile Include="Core\CustomBlockCommands.cs" />
     <Compile Include="Core\CustomBlockLibrarySettings.cs" />

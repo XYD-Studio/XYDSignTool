@@ -31,7 +31,7 @@ public static partial class RailRevision
                     var sign=Commands.ReadPreselection(d);
                     Check(sign!=null&&sign.Id==id,"PICKFIRST "+id);
                     var draft=StudioCopy.ForEdit(d,sign);
-                    Check(!draft.Original&&draft.Parts.Count>=4,"preselection conversion");
+                    Check(draft.Parts.Count>=4,"preselection conversion");
                     Check(Commands.ReadPreselection(d)==null,"cleared");
                     Note("PASS PICKFIRST "+sign.Title);
                 }
@@ -45,15 +45,15 @@ public static partial class RailRevision
                 var br=Insert(d,new Sign(new RailTemplate{Name="项目标识",Plates={imported}}){Tint=true},-6300);
                 var model=Commands.SelectedForFree(d,new[]{br.ObjectId});
                 var draft=StudioCopy.ForEdit(d,model);
-                Check(!draft.Original&&draft.Parts.First().Type==PartType.Chinese,"import language pair");
-                draft.Flow=PlateFlow.ChineseLeft;draft.W=600;draft.H=2500;
+                Check(draft.Sections!=null&&draft.Parts.First().Type==PartType.Chinese,"import language pair");
+                draft.Sections.Mode=Arrangement.Whole;draft.Flow=PlateFlow.ChineseLeft;draft.W=600;draft.H=2500;
                 var next=model.ApplyFree(draft);
                 d.Replace(new[]{next});
-                Check(!d.Load(next.Id).CurrentPlate.Original,"import write");
+                Check(d.Load(next.Id).CurrentPlate.Sections.Mode==Arrangement.Whole,"import write");
                 Note("PASS project template -> vertical");
                 foreach(int kind in new[]{23,59}){
                     var split=StudioCopy.ForEdit(d,new Sign(kind){Tint=true});
-                    Check(split.Columns&&split.Double&&split.Parts.Any(q=>q.Row==1),"split "+kind);
+                    Check(split.Sections.Areas.Count==2&&split.Parts.Any(q=>q.Zone==1),"split "+kind);
                     Note("PASS split "+kind+" "+split.Color+" "+split.Paper(1));
                 }
                 var station=StudioCopy.ForEdit(d,new Sign(18){Tint=true});
@@ -70,27 +70,50 @@ public static partial class RailRevision
     [CommandMethod("XYDALLFREE")]
     public static void ConvertAll(){
         var db=Ap.DocumentManager.MdiActiveDocument.Database;
-        for(int i=0;i<Sign.Names.Length;i++){
+        int passed=0;
+        for(int i=0;i<Sign.Names.Length;i++)for(int page=0;page<Sign.States[i].Length;page++){
+            string sample=i+"."+page+" "+Sign.Names[i];
             try{
                 using(var tr=db.TransactionManager.StartTransaction()){
                     var d=new Drawing(db,tr);
-                    var s=new Sign(i){Tint=true};s.DefaultDimensions();
+                    var s=new Sign(i){Tint=page%2==0,State=page};s.DefaultDimensions();
                     var br=Insert(d,s);
                     var model=Commands.SelectedForFree(d,new[]{br.ObjectId});
                     var p=StudioCopy.ForEdit(d,model);
-                    var fields=p.Parts.Where(q=>q.IsText).ToArray();
-                    var expected=model.Indices.Where(k=>model.Page(k)==model.State&&model.Text[k].Length>0).ToList();
-                    Note(i+" "+s.Mode+" "+s.Title+" "+p.W+"x"+p.H+" "+p.Parts.Count+" ["+string.Join(", ",p.Parts.Select(q=>q.ToString()))+"]");
-                    Check(fields.Length==expected.Count,"fields "+fields.Length+" expected "+expected.Count);
+                    var expected=model.Indices.Where(k=>model.Page(k)==page&&model.Text[k].Length>0).ToList();
+                    Check(p.Parts.Count(q=>q.IsText)==expected.Count,"missing fields");
+                    var original=p.Parts.ToDictionary(q=>q.Id);
+                    var positions=Sign.Attributes(tr,br).ToDictionary(a=>a.Key,a=>new{a.Value.Position,a.Value.Height,a.Value.Invisible});
                     var updated=model.ApplyFree(p);
+                    var layout=StudioLayout.Compute(updated,updated.CurrentPlate,p.W,p.H);
+                    Check(layout.Items.Count==p.Parts.Count,"missing parts");
+                    foreach(var v in layout.Items){
+                        var q=original[v.Part.Id];
+                        Check(Math.Abs(v.X-q.X)+Math.Abs(v.Y-q.Y)+Math.Abs(v.W-q.W)+Math.Abs(v.H-q.H)<.01,"drift "+q);
+                    }
                     d.Replace(new[]{updated});
                     var actual=d.Load(updated.Id);
                     Check(actual.CurrentPlate!=null&&actual.CurrentPlate.Parts.Count==p.Parts.Count,"converted plate");
+                    Check(actual.Pages.Length==s.Pages.Length+1&&actual.Pages.Take(s.Pages.Length).SequenceEqual(s.Pages),"lost states");
+                    var copy=d.Get<BlockReference>(updated.Id);
+                    Check(copy.IsDynamicBlock,"lost native block");
+                    var fields=Sign.Attributes(tr,copy);
+                    foreach(var q in p.Parts.Where(q=>q.IsText)){
+                        var tag=updated.Map[updated.Index(q)][1];
+                        Check(fields.TryGetValue(tag,out var a)&&a.TextString==q.Value,"missing attribute "+tag);
+                        var prev=positions[s.Map[q.SourceSlot-1][1]];
+                        if(!prev.Invisible)Check(prev.Position.DistanceTo(a.Position)<.05&&Math.Abs(prev.Height-a.Height)<.05,"DWG drift "+tag+" "+prev.Position+" / "+a.Position);
+                    }
+                    actual.ChangeState(page);
+                    actual.Parameters(copy,true);
+                    actual.ChangeState(s.Pages.Length);
+                    actual.Parameters(copy,true);
+                    Check(actual.State==s.Pages.Length,"state round trip");
                 }
-                Note("PASS "+i);
-            }catch(System.Exception e){Note("FAIL "+i+" "+e);}
+                Note("PASS "+sample);passed++;
+            }catch(System.Exception e){Note("FAIL "+sample+" "+e);}
         }
-        Note("COMPLETE");
+        Note("COMPLETE "+passed+"/"+Sign.States.Sum(x=>x.Length));
     }
     static Plate Demo(List<Part> assets,PlateFlow flow,int split){
         bool vertical=flow!=PlateFlow.Horizontal;

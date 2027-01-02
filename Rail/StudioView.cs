@@ -12,6 +12,8 @@ namespace XYDSignTool.Rail
         internal Plate Plate;
         internal bool Tint=true,Mask=true,OriginalInk,EdgeFit;
         internal Action<List<Part>> Pick;
+        internal Action<Part,double,double> DragPart;
+        Part dragging;
         internal List<Part> Selection=new List<Part>();
         internal StudioLayout LayoutResult;
         internal string Error;
@@ -38,6 +40,11 @@ namespace XYDSignTool.Rail
         internal void ShowLayout(Plate plate,StudioLayout layout,string error=null){
             Plate=plate;LayoutResult=layout;Error=error;Invalidate();
         }
+        internal double IconHeight(int? zone=null){
+            var items=LayoutResult?.Items.Where(v=>!zone.HasValue||v.Part.Zone==zone.Value).ToList();
+            if(items==null)return 0;
+            return items.Where(v=>v.Part.Type==PartType.Icon).Select(v=>v.H).DefaultIfEmpty(0).Max();
+        }
         internal void Fit(){drift=PointF.Empty;zoom=1;Invalidate();}
         internal float FitScale=>(float)Math.Min((Width-(EdgeFit?16:58))/Plate.W,(Height-(EdgeFit?16:90))/Plate.H);
         protected override void OnMouseDoubleClick(MouseEventArgs e){
@@ -51,9 +58,14 @@ namespace XYDSignTool.Rail
         }
         protected override void OnMouseDown(MouseEventArgs e){
             Focus();start=end=e.Location;pan=e.Button==MouseButtons.Middle;Capture=true;
+            if(!pan&&Plate?.Sections?.Mode==Arrangement.Manual)
+                dragging=bounds.Where(v=>v.Key.Type!=PartType.Background&&v.Value.Contains(e.Location))
+                    .OrderBy(v=>v.Value.Width*v.Value.Height).Select(v=>v.Key).FirstOrDefault();
         }
         protected override void OnMouseMove(MouseEventArgs e){
             if(start==null)return;
+            if(dragging!=null&&e.Button==MouseButtons.Left&&FitScale>0)
+                DragPart?.Invoke(dragging,(e.X-end.X)/(zoom*FitScale),(end.Y-e.Y)/(zoom*FitScale));
             if(pan){drift.X+=e.X-end.X;drift.Y+=e.Y-end.Y;}
             end=e.Location;Invalidate();
         }
@@ -61,6 +73,7 @@ namespace XYDSignTool.Rail
         protected override void OnMouseUp(MouseEventArgs e){
             if(!start.HasValue)return;
             var rect=Window;bool cross=start.Value.X>end.X;start=null;Capture=false;
+            if(dragging!=null){var moved=dragging;dragging=null;Pick?.Invoke(new List<Part>{moved});Invalidate();return;}
             if(!pan){
                 var items=rect.Width<4&&rect.Height<4?
                     bounds.Where(k=>k.Value.Contains(e.Location)).OrderBy(k=>k.Value.Width*k.Value.Height).Take(1):
@@ -85,8 +98,11 @@ namespace XYDSignTool.Rail
             if(LayoutResult!=null)note+="    ·    图文 "+(LayoutResult.Factor*100).ToString("0.#")+"%";
             if(!EdgeFit)g.DrawString(note,Font,Brushes.SlateGray,12,12);
             if(!Mask)g.DrawLine(Pens.SteelBlue,0,y+h/3,Width,y-h/3);
+            using(var frame=CornerPanel.Path(new RectangleF(x-w/2,y-h/2,w,h),Plate.Corners,scale)){
+            var save=g.Save();
+            g.SetClip(frame,CombineMode.Intersect);
             using(var paper=new SolidBrush(Tint?Color.FromArgb(Plate.Color|unchecked((int)0xff000000)):Color.White))
-                if(Tint||Mask)g.FillRectangle(paper,x-w/2,y-h/2,w,h);
+                if((Tint||Mask)&&!(Plate.Sections?.Backdrop.Count>0))g.FillPath(paper,frame);
             if(Plate.Double&&LayoutResult!=null&&(!Plate.Original||Plate.Standard)){
                 float offset=(float)LayoutResult.DividerOffset*scale;
                 if(Tint)using(var brush=new SolidBrush(Color.FromArgb(Plate.Paper(1)|unchecked((int)0xff000000))))
@@ -98,7 +114,22 @@ namespace XYDSignTool.Rail
                     else g.DrawLine(pen,x-half,y-offset,x+half,y-offset);
                 }
             }
-            g.DrawRectangle(Pens.SlateGray,x-w/2,y-h/2,w,h);
+            if(Plate.Sections?.Backdrop.Count>0){
+                foreach(var bg in Plate.Sections.Backdrop){
+                    var box=new RectangleF(x+(float)(bg.X-bg.W/2)*scale,y-(float)(bg.Y+bg.H/2)*scale,(float)bg.W*scale,(float)bg.H*scale);
+                    using(var path=CornerPanel.Path(box,Plate.Corners,scale)){
+                        using(var brush=new SolidBrush(Tint?Color.FromArgb(bg.Color|unchecked((int)0xff000000)):Color.White))g.FillPath(brush,path);
+                        g.DrawPath(Pens.SlateGray,path);
+                    }
+                }
+            }
+            g.Restore(save);
+            if(!(Plate.Sections?.Backdrop.Count>0))g.DrawPath(Pens.SlateGray,frame);
+            }
+            if(Plate.FrameStripes!=null)foreach(var stripe in Plate.FrameStripes){
+                using(var line=new Pen(Tint?Color.FromArgb(0,60,131):Color.Black,Math.Max(1,(float)stripe[1]*scale)))
+                    g.DrawLine(line,x-w/2,y-(float)stripe[0]*scale,x+w/2,y-(float)stripe[0]*scale);
+            }
             var elements=LayoutResult?.Items;
             if(elements==null&&Plate.Original)
                 elements=Plate.Parts.Select(p=>new Placed{Part=p,W=p.W,H=p.H,X=p.X,Y=p.Y,Ink=p.Art}).ToList();

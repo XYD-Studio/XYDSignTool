@@ -14,6 +14,12 @@
 - `StudioNativeCheck.cs` 必须单独编译，只引用 acdbmgd、acmgd、accoremgd。在未加载插件的 2024 核心控制台中打开 studio-live.dwg 副本，加载检查 DLL，运行 `XYDNATIVEONLY`。保存 native-grips.dwg，并复核 native.txt。
 - `XYDSTUDIOVIEWS` 在单独目录处理 studio、cdr 两套 live、curves、final 文件，调整副本初始视图并复开检查元数据和算量。保持原始输入可重复使用。
 
+## 2027-01-02 增量与回归
+
+本轮内置目录为 64 种、243 个原生状态、279 个摆放示例。发光 36 种、88 态、122 例。不发光 28 种、155 态、157 例。原 0–61 编号不变。使用最新保存副本对应的 1877 个顶层对象与 5219 条 PDF 路径，在工作目录运行 `python Tests/Rail/extract_0102.py <工作目录>`，核对输出的 jan02.json 后放到本目录。保留之前的输入文件。在本目录执行 `python -B studio_seed.py` 和 `python -B templates.py`，然后重新编译 XYDRail.dll 和两个托管项目。框架图形支持分别设置四角。
+
+用公制空图副本运行 `XYDALLFREE` 和 `XYDFREESELECT`。另用空图依次运行 `XYDFRAMEVIEWS`、`XYDATTRTEST`、`XYDREGIONTEST`、`XYDREGIONUI`、`XYDFRAMETEST`、`XYDCOACHEDIT`，核对 revision.txt。用单独编译的 `XYDNATIVEONLY` 在未加载 XYD 的进程中验证 edited.dwg。用 `XYDINKTEST` 生成全套 DWG 并验证 279 个示例。旧版 275 例仍用于历史交付回归。
+
 ## 接手时只读核对
 
 在仓库根目录用以下命令核对当前目录及打印窗口。它不导出 CDR，也不重写模板。Rail1230A 应输出发光 34 种 84 状态、不发光 28 种 155 状态、总计 62 种 239 状态、275 个示例。若对比时工作树已有增量，先确认变更来源，保留已有修改。
@@ -28,12 +34,12 @@ for dark, name in [(False, "发光"), (True, "不发光")]:
     group = [d for k, d in enumerate(library) if (k in unlit) == dark]
     print(name, len(group), sum(len(d.states) for d in group))
 rows = list(windows())
-assert len(rows) == 275 and sum(len(d.states) for d in library) == 239
+assert len(rows) == 279 and sum(len(d.states) for d in library) == 243
 print("总计", len(library), sum(len(d.states) for d in library), len(rows))
 '@ | python -B -
 ```
 
-图册编号从 1 开始，类型和打印窗口从 0 开始。图册第 59 种对应 `kind=58`。兼容模板 `legacy_guide` 由生成器追加在目录之外，不能计入全套。新类型从 `kind=62` 起。检查 `unlit` 的实际成员，追加不发光类型时显式登记，避免把 58 改成不发光。
+图册编号从 1 开始，类型和打印窗口从 0 开始。图册第 59 种对应 `kind=58`。兼容模板 `legacy_guide` 由生成器追加在目录之外，不能计入全套。本轮新增的类型为 `kind=62,63`，后续从 64 起。检查 `unlit` 的实际成员，追加不发光类型时显式登记，避免把 58 改成不发光。
 
 ## 1. 留存同一份原稿的两种数据
 

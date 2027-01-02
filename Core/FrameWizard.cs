@@ -27,7 +27,7 @@ namespace XYDSignTool
         string zoomTag;
         bool refreshing;
 
-        internal FrameWizard() : base("制作属性图框")
+        internal FrameWizard() : base("制作图框")
         {
             doc = Application.DocumentManager.MdiActiveDocument;
             spec = new FrameTemplate { Name = "自定义属性图框", Source = doc.Name, LayoutVersion = 3, SignaturePattern = "--{姓名}-手签" };

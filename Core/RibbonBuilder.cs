@@ -234,7 +234,7 @@ namespace XYDSignTool
             RibbonPanelSource panelBatch = CreatePanel(tab, "图框与出图");
             AddCompactColumn(panelBatch,
                 dropFrame,
-                CreateButton("制作属性图框", "XYD_FRAME_CREATE ", "blockcount", "制作属性图框"),
+                CreateButton("制作图框", "XYD_FRAME_CREATE ", "blockcount", "制作图框"),
                 CreateButton("图框编辑", "XYD_TITLEBLOCK_EDIT ", "edit", "图框编辑"));
             AddCompactColumn(panelBatch,
                 CreateButton("图框识别", "XYD_TITLEBLOCK_RULES ", "edit"),
@@ -280,6 +280,10 @@ namespace XYDSignTool
                 CreateButton("查找字段", "XYD_FINDTEXT ", "findtext", "批量查字段"),
                 CreateButton("文本替换", "XYD_REPLACETEXT ", "replacetext", "批量文本替换"),
                 CreateButton("自动排号", "XYD_AUTONUMBER ", "autonumber"));
+
+            AddCompactColumn(draw,
+                CreateButton("复制属性", "XYD_COPYATTR ", "edit", "复制选定的属性值，可连续点选或框选目标图块"),
+                CreateButton("文字转属性", "XYD_TEXT2ATTR ", "replacetext", "将文字和图形制成属性块，或转换已有块内的文字"));
 
             RibbonPanelSource panelStat = CreatePanel(tab, "统计与辅助");
             AddCompactColumn(panelStat,
@@ -396,6 +400,8 @@ namespace XYDSignTool
             {
                 case "XYD_SIGN_CENTER": return "提取、调序、编辑及跨文件回写标识清单，可显示不计数标识。";
                 case "XYD_SIGN_MAPPING": return "选择属性块样本，配置清单列映射并保存模板。";
+                case "XYD_COPYATTR": return "预选或指定源图块，记住勾选和属性配对。只复制选中项的值，回车结束。";
+                case "XYD_TEXT2ATTR": return "从普通文字建立属性块，或将已有块中的文字转为属性。保留文字样式。";
                 case "XYD_FRAME_CREATE": return "选取样板并定位属性和手签，生成独立块或多规格动态图框。";
                 case "XYD_TITLEBLOCK_EDIT": return "跨图纸编辑勾选的图框、版本记录、手签和会签日期。";
                 case "XYD_LINE2PL": return "曲线转 PL 或合并已有 PL；命令行 D 切换保留数据、Z 切换统一高程、F 设置拟合误差。默认不保留数据、顶点统一 Z=0，支持端点容差及多组合并。";
